@@ -1,0 +1,2 @@
+# Babelfish
+Ne jamais introduire français, anglais ou romanisation dans les contenus de pratique. Documentation technique française autorisée. Garder les packs UTF-8 et versionnés. Préserver les identifiants stables pour la progression. Tester les variantes et les erreurs du parser. Ne pas imposer de service distant. Les réponses libres exigent à terme une validation plus souple que la comparaison exacte. Exécuter cargo test avant toute livraison.
