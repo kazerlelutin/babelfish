@@ -1,0 +1,16 @@
+# Déploiement personnel CapRover
+
+Construire l'image localement pour générer les identifiants :
+```sh
+docker build -t babelfish .
+read -rs -p 'Mot de passe (12 caractères minimum): ' PW; echo
+printf '%s' "$PW" | docker run --rm -i babelfish setup
+unset PW
+```
+Conserver le hash et le secret dans un gestionnaire de mots de passe. Ajouter un compte TOTP manuel dans l'application d'authentification (secret Base32, SHA1, six chiffres, 30 secondes). Ne jamais committer ces valeurs.
+
+CapRover : créer une app persistante, port HTTP interne 8080, volume /data, une seule instance. Activer HTTPS et forcer HTTPS avant d'exposer le service. Configurer BABEL_USER, BABEL_PASSWORD_HASH et BABEL_TOTP_SECRET dans les variables d'environnement, sans guillemets. Déployer via captain-definition. La configuration incomplète empêche le démarrage. /health ne révèle aucune donnée. Sessions en mémoire de 12 h, cookies Secure/HttpOnly/SameSite Strict. Pas d'inscription ni récupération publique. Limitation globale des tentatives (3 secondes), rejet de réutilisation d'un code TOTP. Redémarrage = déconnexion. Rotation : générer un nouveau secret et hash, mettre à jour les variables et redémarrer.
+
+Les packs sont chargés au démarrage depuis /data/packs (fichiers .babel au premier niveau, images relatives), les deux packs intégrés sont initialisés sans écraser les fichiers existants. Progression SQLite /data/babelfish.sqlite, médias audio /data/audio. Sauvegarder le volume via snapshot cohérent ou arrêter le service avant copie. Les historiques TSV ne sont pas importés automatiquement.
+
+Audio : Edge TTS non officiel, génération à la demande puis cache serveur. Nécessite Internet pour les nouvelles phrases. Pas de garantie de disponibilité, ni de fonctionnement hors connexion côté navigateur. Ne pas redistribuer les audios sans vérifier les conditions applicables. Interface HTML native sans build JS ; PWA, atelier, vidéo et dessin à venir. BABEL_INSECURE_LOCAL=1 uniquement pour test local HTTP, jamais sur VPS.
