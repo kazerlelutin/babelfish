@@ -1,0 +1,44 @@
+@babel 1
+@id starter.writing
+[kana-a]
+kind: script
+ja: あ
+[kana-ka]
+kind: script
+ja: か
+[katakana-shi]
+kind: script
+ja: シ
+[katakana-tsu]
+kind: script
+ja: ツ
+[hangul-ga]
+kind: script
+ko: 가
+[hangul-na]
+kind: script
+ko: 나
+[hangul-mul]
+kind: dictation
+ko: 물
+[hanzi-water]
+kind: script
+zh-TW: 水
+[hanzi-person]
+kind: script
+zh-TW: 人
+[hanzi-mountain]
+kind: script
+zh-TW: 山
+[thai-cat]
+kind: dictation
+th: แมว
+[thai-rice]
+kind: dictation
+th: ข้าว
+[thai-water]
+kind: dictation
+th: น้ำ
+[thai-hello]
+kind: dictation
+th: สวัสดีครับ
