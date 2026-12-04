@@ -2,4 +2,22 @@
 name = "babelfish"
 version = "0.1.0"
 edition = "2021"
+default-run = "babelfish"
+[features]
+default = []
+desktop = ["dep:gtk4"]
+
 [dependencies]
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+gtk4 = { version = "0.9", optional = true }
+
+[[bin]]
+name = "babelfish-desktop"
+path = "src/bin/desktop.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "babelfish"
+path = "src/main.rs"
+
