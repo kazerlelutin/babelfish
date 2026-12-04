@@ -1,0 +1,91 @@
+@babel 1
+@id starter.food
+[rice]
+context: 🍚
+zh-TW: 米飯
+zh-TW: 飯
+ja: ご飯
+ja: ごはん
+ko: 밥
+th: ข้าว
+[water]
+context: 💧
+zh-TW: 水
+ja: 水
+ja: みず
+ko: 물
+th: น้ำ
+[apple]
+context: 🍎
+zh-TW: 蘋果
+ja: りんご
+ja: 林檎
+ko: 사과
+th: แอปเปิล
+[egg]
+context: 🥚
+zh-TW: 雞蛋
+ja: 卵
+ja: たまご
+ko: 달걀
+ko: 계란
+th: ไข่
+[tea]
+context: 🍵
+zh-TW: 茶
+ja: お茶
+ja: おちゃ
+ko: 차
+th: ชา
+[cat]
+context: 🐈
+zh-TW: 貓
+ja: 猫
+ja: ねこ
+ko: 고양이
+th: แมว
+[dog]
+context: 🐕
+zh-TW: 狗
+ja: 犬
+ja: いぬ
+ko: 개
+th: สุนัข
+th: หมา
+[book]
+context: 📖
+zh-TW: 書
+ja: 本
+ja: ほん
+ko: 책
+th: หนังสือ
+[bus]
+context: 🚌
+zh-TW: 公車
+ja: バス
+ko: 버스
+th: รถเมล์
+[three]
+context: 3️⃣
+zh-TW: 三
+ja: 三
+ja: さん
+ko: 삼
+ko: 셋
+th: สาม
+[eat-rice]
+context: 👤🍚🥢
+zh-TW: 我在吃飯。
+zh-TW: 我正在吃飯。
+ja: ご飯を食べています。
+ja: ごはんをたべています。
+ko: 밥을 먹고 있어요.
+th: กำลังกินข้าว
+[drink-water]
+context: 👤💧🥤
+zh-TW: 我在喝水。
+zh-TW: 我正在喝水。
+ja: 水を飲んでいます。
+ja: みずをのんでいます。
+ko: 물을 마시고 있어요.
+th: กำลังดื่มน้ำ
