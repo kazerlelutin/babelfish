@@ -13,6 +13,6 @@ cargo run -- stats
 cargo test
 ```
 
-Langues : zh-TW, ja, ko, th. Utiliser les méthodes de saisie du système. Pendant une session, /? affiche les commandes sous forme symbolique, /zh-TW, /ja, /ko, /th révèlent une traduction, /1 révèle le premier caractère, /audio lit la réponse, /skip passe, /quit termine. Les scores sont enregistrés dans progress.tsv (ou BABElFISH_PROGRESS, voir code pour le nom exact).
+Langues : zh-TW, ja, ko, th. Utiliser les méthodes de saisie du système. Pendant une session, /? affiche les commandes sous forme symbolique, /zh-TW, /ja, /ko, /th révèlent une traduction, /1 révèle le premier caractère, /audio lit la réponse, /skip passe, /quit termine. Les scores sont enregistrés dans progress.tsv (ou BABELFISH_PROGRESS).
 
 Le MVP utilise des pictogrammes Unicode comme contexte visuel, un journal TSV et une correction par variantes exactes. GTK4, images externes, vidéos, archives .babelpack, SQLite, normalisation Unicode et répétition espacée sont des évolutions prévues.
