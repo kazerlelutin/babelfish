@@ -68,7 +68,7 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"hints":c.answers.keys().filter(|l|**l!=v.lang).collect::<Vec<_>>(),"image":if c.kind=="production"&&c.image.is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+        Ok(Json(json!({"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&c.image.is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
@@ -132,7 +132,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let password=password.trim_end_matches(['\r','\n']);if password.len()<12{return Err("password must be at least 12 bytes".into());}
         let salt=SaltString::generate(&mut OsRng);let hash=Argon2::default().hash_password(password.as_bytes(),&salt).map_err(|e|e.to_string())?;
         let mut secret=[0u8;20];OsRng.fill_bytes(&mut secret);
-        println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={}",Secret::Raw(secret.to_vec()).to_encoded().to_string());return Ok(());
+        println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={}",match Secret::Raw(secret.to_vec()).to_encoded() { Secret::Encoded(s)=>s, _=>unreachable!() });return Ok(());
     }
     let user=std::env::var("BABEL_USER")?;let hash=std::env::var("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|e|e.to_string())?;
     let secret=Secret::Encoded(std::env::var("BABEL_TOTP_SECRET")?).to_bytes()?;
