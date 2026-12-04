@@ -1,13 +1,16 @@
+use unicode_normalization::UnicodeNormalization;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LANGS: [&str; 4] = ["zh-TW", "ja", "ko", "th"];
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Card {
     pub id: String,
     pub context: String,
+    pub image: Option<String>,
+    pub kind: String,
     pub answers: BTreeMap<String, Vec<String>>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Pack {
     pub id: String,
     pub cards: Vec<Card>,
@@ -39,15 +42,22 @@ pub fn parse(input: &str) -> Result<Pack, String> {
         if key == "context" {
             if !card.context.is_empty() { return Err(err("duplicate context")); }
             card.context = value.into();
+        } else if key == "image" {
+            if card.image.is_some() || !value.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) { return Err(err("invalid image path")); }
+            card.image = Some(value.into());
+        } else if key == "kind" {
+            if !card.kind.is_empty() || !["production", "dictation", "script"].contains(&value) { return Err(err("invalid kind")); }
+            card.kind = value.into();
         } else if LANGS.contains(&key) {
             if value.chars().any(|c| c.is_ascii_alphabetic()) { return Err(err("Latin letters forbidden in answers")); }
             card.answers.entry(key.into()).or_default().push(value.into());
         } else { return Err(err("unknown key")); }
     }
     if pack.cards.is_empty() { return Err("empty pack".into()); }
-    for c in &pack.cards {
-        if c.context.is_empty() || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.len() != 4 {
-            return Err(format!("{}: requires visual context and four languages", c.id));
+    for c in &mut pack.cards {
+        if c.kind.is_empty() { c.kind = "production".into(); }
+        if (c.kind == "production" && c.context.is_empty() && c.image.is_none()) || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.is_empty() {
+            return Err(format!("{}: requires answers and visual context for production", c.id));
         }
     }
     Ok(pack)
@@ -59,7 +69,7 @@ pub fn normalized(s: &str) -> &str {
     s.trim().trim_end_matches(['。','！','？','.','!','?']).trim_end()
 }
 pub fn matches(answer: &str, variants: &[String]) -> bool {
-    variants.iter().any(|v| normalized(v) == normalized(answer))
+    variants.iter().any(|v| normalized(v).nfc().eq(normalized(answer).nfc()))
 }
 #[derive(Debug, Default)]
 pub struct Score { pub spent: u32, pub mistakes: u32, used: BTreeSet<String> }
@@ -68,6 +78,20 @@ impl Score {
         if self.used.insert(key.into()) { self.spent = self.spent.saturating_add(cost); }
     }
     pub fn points(&self) -> u32 { 10u32.saturating_sub(self.spent.saturating_add(self.mistakes.saturating_mul(2))) }
+}
+pub fn progress_path() -> std::path::PathBuf {
+    std::env::var_os("BABELFISH_PROGRESS").map(Into::into).unwrap_or_else(|| "progress.tsv".into())
+}
+pub fn record(pack: &str, card: &str, lang: &str, points: u32, score: &Score) -> std::io::Result<()> {
+    use std::io::Write;
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(progress_path())?;
+    writeln!(log, "{ts}\t{pack}\t{card}\t{lang}\t{points}\t{}\t{}", score.spent, score.mistakes)
+}
+pub fn speak(lang: &str, phrase: &str, speed: u32) -> std::io::Result<()> {
+    let voice = if lang == "zh-TW" { "cmn" } else { lang };
+    let status = std::process::Command::new("espeak-ng").args(["-v", voice, "-s", &speed.to_string(), "--", phrase]).status()?;
+    if status.success() { Ok(()) } else { Err(std::io::Error::other(format!("espeak-ng: {status}"))) }
 }
 #[cfg(test)]
 mod tests {
@@ -78,5 +102,7 @@ mod tests {
     }
     #[test] fn bad_pack() { assert!(parse("@babel 2").is_err()); assert!(parse("@babel 1\n@id x\n[a]\ncontext: 🍎\nja: apple").is_err()); }
     #[test] fn score() { let mut s=Score::default(); s.hint("ko",3); s.hint("ko",3); s.mistakes=1; assert_eq!(s.points(),5); }
+    #[test] fn single_language() { let p=parse("@babel 1\n@id script\n[a]\nkind: script\nja: あ").unwrap(); assert_eq!(p.cards[0].answers.len(),1); }
+    #[test] fn nfc() { assert!(matches("가", &["가".into()])); }
     #[test] fn answers() { assert!(matches(" ご飯。 ", &["ご飯".into()])); assert!(!matches("ごはん", &["ご飯".into()])); }
 }
