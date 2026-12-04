@@ -1,13 +1,13 @@
-use babelfish::{parse, matches, Score, LANGS};
-use std::{io::{self, Write}, fs::{self, OpenOptions}, path::PathBuf, process::Command, time::{SystemTime, UNIX_EPOCH}};
-fn progress() -> PathBuf { std::env::var_os("BABELFISH_PROGRESS").map(PathBuf::from).unwrap_or_else(|| "progress.tsv".into()) }
+use babelfish::{parse, matches, Score, LANGS, record, speak, progress_path};
+use unicode_segmentation::UnicodeSegmentation;
+use std::{io::{self, Write}, fs};
 fn main() {
     if let Err(e) = run() { eprintln!("{e}"); std::process::exit(1); }
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.as_slice() == ["stats"] {
-        let data = match fs::read_to_string(progress()) {
+        let data = match fs::read_to_string(progress_path()) {
             Ok(s)=>s, Err(e) if e.kind()==io::ErrorKind::NotFound=>String::new(), Err(e)=>return Err(e.into())
         };
         for lang in LANGS {
@@ -29,10 +29,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let lang=args.get(2).ok_or("missing language")?.as_str();
             if !LANGS.contains(&lang) { return Err("zh-TW | ja | ko | th".into()); }
             let mut total=0;
-            for (i,c) in p.cards.iter().enumerate() {
+            let cards: Vec<_> = p.cards.iter().filter(|c| c.answers.contains_key(lang)).collect();
+            for (i,c) in cards.iter().enumerate() {
                 let answers=&c.answers[lang];
                 let mut score=Score::default();
-                println!("\n{} / {} · {} · {}\n/?",i+1,p.cards.len(),lang,c.context);
+                println!("\n{} / {} · {} · {}\n/?",i+1,cards.len(),lang,if c.kind == "production" { &c.context } else { "🔊" });
                 let success=loop {
                     print!("> "); io::stdout().flush()?;
                     let mut line=String::new();
@@ -42,26 +43,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "/quit"=>return Ok(()),
                         "/?"=>println!("/zh-TW /ja /ko /th (−3) | /1 (−2) | /audio (−1) | /skip | /quit"),
                         "/skip"=>{ println!("{}",answers[0]); break false; },
-                        "/1"=>{ score.hint("first",2); println!("{}",answers[0].chars().next().unwrap()); },
+                        "/1"=>{ score.hint("first",2); println!("{}",answers[0].graphemes(true).next().unwrap()); },
                         "/audio"=>{
-                            let voice=if lang=="zh-TW" {"cmn"} else {lang};
-                            match Command::new("espeak-ng").args(["-v",voice,"--",answers[0].as_str()]).status() {
-                                Ok(s) if s.success()=>score.hint("audio",1), _=>println!("🔇")
+                            match speak(lang,&answers[0],160) {
+                                Ok(())=>score.hint("audio",if c.kind=="production" {1} else {0}), Err(e)=>eprintln!("🔇 {e}")
                             }
                         },
                         ""=>continue,
                         _ if a.starts_with('/')=>{
                             let other=&a[1..];
-                            if other!=lang && LANGS.contains(&other) { score.hint(other,3); println!("{}",c.answers[other][0]); } else { println!("?"); }
+                            if other!=lang && c.answers.contains_key(other) { score.hint(other,3); println!("{}",c.answers[other][0]); } else { println!("?"); }
                         },
                         _ if matches(a,answers)=>{ println!("✓ +{} XP",score.points()); break true; },
                         _=>{ score.mistakes=score.mistakes.saturating_add(1); println!("×"); }
                     }
                 };
                 let points=if success {score.points()} else {0}; total+=points;
-                let ts=SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-                let mut log=OpenOptions::new().create(true).append(true).open(progress())?;
-                writeln!(log,"{ts}\t{}\t{}\t{lang}\t{points}\t{}\t{}",p.id,c.id,score.spent,score.mistakes)?;
+                record(&p.id,&c.id,lang,points,&score)?;
             }
             println!("Σ {total} XP");
         },
