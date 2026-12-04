@@ -2,7 +2,7 @@ use unicode_normalization::UnicodeNormalization;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LANGS: [&str; 4] = ["zh-TW", "ja", "ko", "th"];
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Card {
     pub id: String,
     pub context: String,
@@ -10,7 +10,7 @@ pub struct Card {
     pub kind: String,
     pub answers: BTreeMap<String, Vec<String>>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Pack {
     pub id: String,
     pub cards: Vec<Card>,
