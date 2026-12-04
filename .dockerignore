@@ -1,0 +1,5 @@
+target
+.git
+progress.tsv
+.env
+data

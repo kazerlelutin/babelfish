@@ -27,3 +27,7 @@ cargo run --features desktop --bin babelfish-desktop
 ```
 
 Sélection des packs intégrés ou ouverture d'un fichier .babel local. Bouton audio et vitesse réglable. Les cartes de dictée et d'écriture ont un audio gratuit. Les exercices script sont pour l'instant des transcriptions au clavier, pas des tracés manuscrits. L'image locale est optionnelle (chemin relatif au pack). Les packs importés ne sont pas copiés ni mémorisés. Le CLI reste utilisable avec cargo run. Les réponses sont comparées en NFC, sans romanisation. Les voix eSpeak peuvent être ambiguës pour les caractères isolés.
+
+## Web / VPS
+
+Voir [déploiement CapRover](docs/deployment.md). Serveur Rust Axum, SQLite, compte unique avec mot de passe Argon2id et TOTP, audio neuronal mis en cache. Dockerfile fourni.

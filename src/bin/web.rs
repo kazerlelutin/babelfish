@@ -1,0 +1,149 @@
+use axum::{extract::{State,Path},http::{HeaderMap,StatusCode,header},response::{Html,IntoResponse,Response},routing::{get,post},Json,Router};
+use babelfish::{Pack,Score,LANGS};
+use serde::Deserialize;
+use serde_json::{json,Value};
+use std::{sync::{Arc,Mutex},collections::HashMap,time::{Instant,Duration,SystemTime,UNIX_EPOCH}};
+use argon2::{Argon2,PasswordHash,PasswordVerifier,PasswordHasher,password_hash::SaltString};
+use rand::{RngCore,rngs::OsRng};
+use totp_rs::{TOTP,Algorithm,Secret};
+use rusqlite::{Connection,params};
+use unicode_segmentation::UnicodeSegmentation;
+type ErrCode=StatusCode;
+type Api=Result<Json<Value>,ErrCode>;
+type Shared=Arc<App>;
+struct App { db:Mutex<Connection>, packs:Vec<Pack>, user:String, hash:String, totp:TOTP, auth:Mutex<Auth>, secure:bool }
+#[derive(Default)]
+struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64> }
+struct Session { expires:Instant, exercise:Option<Exercise> }
+struct Exercise { pack:usize, card:usize, lang:String, score:Score, done:bool }
+fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
+fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
+fn cookie(h:&HeaderMap)->Option<String>{h.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
+fn session<'a>(auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,ErrCode>{
+    let id=cookie(h).ok_or(StatusCode::UNAUTHORIZED)?;
+    auth.sessions.retain(|_,s|s.expires>Instant::now());
+    auth.sessions.get_mut(&id).ok_or(StatusCode::UNAUTHORIZED)
+}
+fn internal<E:std::fmt::Display>(e:E)->ErrCode{eprintln!("{e}");StatusCode::INTERNAL_SERVER_ERROR}
+#[derive(Deserialize)] struct Login { user:String,password:String,code:String }
+async fn login(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Login>)->Result<Response,ErrCode>{
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    if auth.last_attempt.is_some_and(|t|t.elapsed()<Duration::from_secs(3)){return Err(StatusCode::TOO_MANY_REQUESTS);}
+    auth.last_attempt=Some(Instant::now());
+    let hash=PasswordHash::new(&a.hash).map_err(internal)?;
+    let password_ok=Argon2::default().verify_password(v.password.as_bytes(),&hash).is_ok();
+    let t=now();let step=t/30;
+    if !password_ok||v.user!=a.user||auth.last_step.is_some_and(|s|s>=step)||!a.totp.check(&v.code,t){return Err(StatusCode::UNAUTHORIZED);}
+    // Persist the accepted time step so restarting the process cannot replay a code.
+    {let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let changed=db.execute("UPDATE auth_state SET step=?1 WHERE id=1 AND step<?1",[step as i64]).map_err(internal)?;
+    if changed!=1{return Err(StatusCode::UNAUTHORIZED);}}
+    auth.last_step=Some(step);
+    auth.sessions.retain(|_,s|s.expires>Instant::now());
+    
+    if let Some(old)=cookie(&h){auth.sessions.remove(&old);}
+    let id=token();
+    auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(12*3600),exercise:None});
+    let c=format!("babel_session={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{}",if a.secure{"; Secure"}else{""});
+    Ok(([(header::SET_COOKIE,c)],Json(json!({"ok":true}))).into_response())
+}
+async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Some(id)=cookie(&h){auth.sessions.remove(&id);}
+    Ok(([(header::SET_COOKIE,format!("babel_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}))],Json(json!({"ok":true}))).into_response())
+}
+async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&mut auth,&h)?;
+    let packs:Vec<_>=a.packs.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
+    let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
+    let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
+    Ok(Json(json!({"packs":packs,"stats":stats})))
+}
+#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize> }
+async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&mut auth,&h)?;
+    if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST);}
+    let p=a.packs.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
+    let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
+    if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
+        s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
+        Ok(Json(json!({"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&c.image.is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+    }else{s.exercise=None;Ok(Json(json!({"end":true})))}
+}
+#[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
+async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&mut auth,&h)?;
+    let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
+    let p=&a.packs[e.pack];let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
+    let value=v.value.as_deref().unwrap_or("");
+    let mut result=json!({});
+    match v.kind.as_str(){
+        "hint"=>{let other=c.answers.get(value).filter(|_|value!=e.lang).ok_or(StatusCode::BAD_REQUEST)?;e.score.hint(value,3);result["text"]=json!(other[0]);},
+        "first"=>{e.score.hint("first",2);result["text"]=json!(answers[0].graphemes(true).next().unwrap_or(""));},
+        "audio"=>{e.score.hint("audio",if c.kind=="production"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
+        "answer"|"skip"=>{
+            if v.kind=="answer"&&value.trim().is_empty(){return Err(StatusCode::BAD_REQUEST);}
+            let correct=babelfish::matches(value,answers);
+            if v.kind=="answer"&&!correct{e.score.mistakes=e.score.mistakes.saturating_add(1);result["text"]=json!("×");}
+            else {
+                let points=if v.kind=="skip"{0}else{e.score.points()};
+                a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("INSERT INTO attempts(ts,pack,card,lang,points,assistance,mistakes) VALUES(?,?,?,?,?,?,?)",params![now() as i64,p.id,c.id,e.lang,points,e.score.spent,e.score.mistakes]).map_err(internal)?;
+                e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points});
+            }
+        },
+        _=>return Err(StatusCode::BAD_REQUEST)
+    }
+    result["score"]=json!(e.score.points());Ok(Json(result))
+}
+async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
+    {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&mut auth,&h)?;}
+    let card=a.packs.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::NOT_FOUND)?;
+    let name=card.image.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let root=std::fs::canonicalize("/data/packs").map_err(internal)?;
+    let path=std::fs::canonicalize(root.join(name)).map_err(|_|StatusCode::NOT_FOUND)?;
+    if !path.starts_with(&root){return Err(StatusCode::FORBIDDEN);}
+    let mime=match path.extension().and_then(|x|x.to_str()){Some("png")=>"image/png",Some("jpg"|"jpeg")=>"image/jpeg",Some("webp")=>"image/webp",_=>return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE)};
+    let bytes=tokio::fs::read(path).await.map_err(internal)?;
+    Ok(([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
+async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
+    let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
+        e.score.hint("audio",if a.packs[p].cards[c].kind=="production"{1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
+    let voice=match lang.as_str(){"zh-TW"=>"zh-TW-HsiaoChenNeural","ja"=>"ja-JP-NanamiNeural","ko"=>"ko-KR-SunHiNeural","th"=>"th-TH-PremwadeeNeural",_=>return Err(StatusCode::BAD_REQUEST)};
+    // Content-addressed cache; no user input is used as a path or shell command.
+    use std::hash::{Hash,Hasher};
+    let mut hasher=std::collections::hash_map::DefaultHasher::new();voice.hash(&mut hasher);phrase.hash(&mut hasher);
+    let path=format!("/data/audio/{:016x}.mp3",hasher.finish());
+    if !std::path::Path::new(&path).exists(){
+        let tmp=format!("/data/audio/{}.tmp.mp3",token());
+        let mut cmd=tokio::process::Command::new("edge-tts");cmd.kill_on_drop(true).args(["--voice",voice,"--text",&phrase,"--write-media",&tmp]);
+        let result=tokio::time::timeout(Duration::from_secs(30),cmd.status()).await;
+        if !matches!(result,Ok(Ok(s)) if s.success()){let _=tokio::fs::remove_file(&tmp).await;return Err(StatusCode::BAD_GATEWAY);}
+        tokio::fs::rename(tmp,&path).await.map_err(internal)?;
+    }
+    let bytes=tokio::fs::read(path).await.map_err(internal)?;
+    Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
+#[tokio::main]
+async fn main()->Result<(),Box<dyn std::error::Error>>{
+    if std::env::args().nth(1).as_deref()==Some("setup"){
+        use std::io::Read;let mut password=String::new();std::io::stdin().read_to_string(&mut password)?;
+        let password=password.trim_end_matches(['\r','\n']);if password.len()<12{return Err("password must be at least 12 bytes".into());}
+        let salt=SaltString::generate(&mut OsRng);let hash=Argon2::default().hash_password(password.as_bytes(),&salt).map_err(|e|e.to_string())?;
+        let mut secret=[0u8;20];OsRng.fill_bytes(&mut secret);
+        println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={}",match Secret::Raw(secret.to_vec()).to_encoded() { Secret::Encoded(s)=>s, _=>unreachable!() });return Ok(());
+    }
+    let user=std::env::var("BABEL_USER")?;let hash=std::env::var("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|e|e.to_string())?;
+    let secret=Secret::Encoded(std::env::var("BABEL_TOTP_SECRET")?).to_bytes()?;
+    let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
+    std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
+    let db=Connection::open("/data/babelfish.sqlite")?;
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0);")?;
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
+    for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
+    let a=Arc::new(App{db:Mutex::new(db),packs,user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
+    let app=Router::new().route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
+}
