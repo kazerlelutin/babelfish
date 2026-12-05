@@ -1,2 +1,4 @@
 /target/
 /progress.tsv
+.env
+/data/
