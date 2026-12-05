@@ -1,5 +1,5 @@
 use super::*;
-use axum::{body::Bytes, extract::DefaultBodyLimit, middleware::Next, extract::Request};
+use axum::{body::Bytes, middleware::Next, extract::Request};
 use std::path::{Path as FsPath,PathBuf};
 
 fn authorize(a:&App,h:&HeaderMap)->Result<(),ErrCode>{
@@ -97,13 +97,23 @@ pub async fn studio_save(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Draft>)
     else{catalog.push(pack);}
     Ok(Json(json!({"valid":true,"revision":digest(&v.source)})))
 }
+#[derive(Deserialize)]pub struct PreviewQuery{path:String}
+pub async fn studio_preview(State(a):State<Shared>,h:HeaderMap,axum::extract::Query(q):axum::extract::Query<PreviewQuery>)->Result<Response,ErrCode>{
+    authorize(&a,&h)?;
+    let base=std::fs::canonicalize(root()).map_err(internal)?;
+    let path=std::fs::canonicalize(base.join(q.path)).map_err(|_|StatusCode::NOT_FOUND)?;
+    if !path.starts_with(&base){return Err(StatusCode::FORBIDDEN)}
+    let mime=match path.extension().and_then(|s|s.to_str()){Some("png")=>"image/png",Some("jpg"|"jpeg")=>"image/jpeg",Some("webp")=>"image/webp",_=>return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE)};
+    let bytes=tokio::fs::read(path).await.map_err(internal)?;
+    Ok(([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
 pub async fn studio_media(State(a):State<Shared>,h:HeaderMap,Path(ext):Path<String>,body:Bytes)->Api{
     authorize(&a,&h)?;
     if body.is_empty()||body.len()>2*1024*1024{return Err(StatusCode::PAYLOAD_TOO_LARGE)}
     let valid=match ext.as_str(){
         "png"=>body.starts_with(b"\x89PNG\r\n\x1a\n"),
         "jpg"=>body.starts_with(&[0xff,0xd8,0xff]),
-        "webp"=>body.starts_with(b"RIFF")&&body.get(8..12)==Some(b"WEBP"),
+        "webp"=>body.starts_with(b"RIFF")&&body.get(8..12)==Some(&b"WEBP"[..]),
         _=>false
     };
     if !valid{return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE)}
