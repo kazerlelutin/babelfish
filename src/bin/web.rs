@@ -167,7 +167,9 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let secret=std::env::var("BABEL_TOTP_SECRET")?;
         let bytes=Secret::Encoded(secret.clone()).to_bytes()?;
         TOTP::new(Algorithm::SHA1,6,0,30,bytes)?;
-        print_enrollment(&user,&secret)?;return Ok(());\n    }\n    if std::env::args().nth(1).as_deref()==Some("setup"){
+        print_enrollment(&user,&secret)?;return Ok(());
+    }
+    if std::env::args().nth(1).as_deref()==Some("setup"){
         use std::io::Read;let mut password=String::new();std::io::stdin().read_to_string(&mut password)?;
         let password=password.trim_end_matches(['\r','\n']);if password.len()<12{return Err("password must be at least 12 bytes".into());}
         let salt=SaltString::generate(&mut OsRng);let hash=Argon2::default().hash_password(password.as_bytes(),&salt).map_err(|e|e.to_string())?;
@@ -175,7 +177,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let secret=match Secret::Raw(secret.to_vec()).to_encoded() { Secret::Encoded(s)=>s, _=>unreachable!() };
         let user=std::env::args().nth(2).unwrap_or_else(||"admin".into());
         print_enrollment(&user,&secret)?;
-        println!("BABEL_PASSWORD_HASH={hash}\\nBABEL_TOTP_SECRET={secret}");return Ok(());
+        println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={secret}");return Ok(());
     }
     let user=std::env::var("BABEL_USER")?;let hash=std::env::var("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|e|e.to_string())?;
     let secret=Secret::Encoded(std::env::var("BABEL_TOTP_SECRET")?).to_bytes()?;
