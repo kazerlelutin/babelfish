@@ -77,7 +77,7 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
@@ -90,7 +90,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     match v.kind.as_str(){
         "hint"=>{let other=c.answers.get(value).filter(|_|value!=e.lang).ok_or(StatusCode::BAD_REQUEST)?;e.score.hint(value,3);result["text"]=json!(other[0]);},
         "first"=>{e.score.hint("first",2);result["text"]=json!(answers[0].graphemes(true).next().unwrap_or(""));},
-        "audio"=>{e.score.hint("audio",if c.kind=="production"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
+        "audio"=>{e.score.hint("audio",if c.kind=="production" || c.kind=="video"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
         "answer"|"skip"=>{
             if v.kind=="answer"&&value.trim().is_empty(){return Err(StatusCode::BAD_REQUEST);}
             let correct=babelfish::matches(value,answers);
@@ -119,7 +119,7 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
 }
 async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
     let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&a,&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
-        e.score.hint("audio",if a.packs[p].cards[c].kind=="production"{1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
+        e.score.hint("audio",if ["production","video"].contains(&a.packs[p].cards[c].kind.as_str()){1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
     let voice=match lang.as_str(){"zh-TW"=>"zh-TW-HsiaoChenNeural","ja"=>"ja-JP-NanamiNeural","ko"=>"ko-KR-SunHiNeural","th"=>"th-TH-PremwadeeNeural",_=>return Err(StatusCode::BAD_REQUEST)};
     // Content-addressed cache; no user input is used as a path or shell command.
     use std::hash::{Hash,Hasher};
