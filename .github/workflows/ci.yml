@@ -12,5 +12,5 @@ jobs:
       - run: cargo run -- validate packs/starter.babel
       - run: cargo run -- validate packs/writing.babel
 
-      - run: cargo check --features web --bin babelfish-web
+      - run: cargo test --features web --bin babelfish-web
       - run: docker build -t babelfish-ci .
