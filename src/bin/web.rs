@@ -125,14 +125,57 @@ async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     let bytes=tokio::fs::read(path).await.map_err(internal)?;
     Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
 }
+fn enrollment_uri(user: &str, secret: &str) -> String {
+    fn encode(s: &str) -> String {
+        let mut out = String::new();
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { out.push(b as char); }
+            else { out.push_str(&format!("%{b:02X}")); }
+        }
+        out
+    }
+    format!("otpauth://totp/Babelfish:{}?secret={}&issuer=Babelfish&algorithm=SHA1&digits=6&period=30", encode(user), encode(secret))
+}
+fn print_enrollment(user: &str, secret: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use qrcode::{QrCode, Color};
+    let qr = QrCode::new(enrollment_uri(user, secret).as_bytes())?;
+    // Explicit white background and black modules, including a four-module quiet zone.
+    let width = qr.width() as isize;
+    eprintln!("Scan this QR code with your authenticator. Keep it private.");
+    for y in -4..width+4 {
+        let mut line = String::new();
+        for x in -4..width+4 {
+            let dark = x>=0 && y>=0 && x<width && y<width && qr[(x as usize,y as usize)]==Color::Dark;
+            line.push_str(if dark { "\x1b[40m  " } else { "\x1b[47m  " });
+        }
+        eprintln!("{line}\x1b[0m");
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+    #[test]
+    fn uri_encodes_account() {
+        assert_eq!(enrollment_uri("a+b @台", "ABC234"), "otpauth://totp/Babelfish:a%2Bb%20%40%E5%8F%B0?secret=ABC234&issuer=Babelfish&algorithm=SHA1&digits=6&period=30");
+    }
+}
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
-    if std::env::args().nth(1).as_deref()==Some("setup"){
+    if std::env::args().nth(1).as_deref()==Some("qr"){
+        let user=std::env::var("BABEL_USER")?;
+        let secret=std::env::var("BABEL_TOTP_SECRET")?;
+        let bytes=Secret::Encoded(secret.clone()).to_bytes()?;
+        TOTP::new(Algorithm::SHA1,6,0,30,bytes)?;
+        print_enrollment(&user,&secret)?;return Ok(());\n    }\n    if std::env::args().nth(1).as_deref()==Some("setup"){
         use std::io::Read;let mut password=String::new();std::io::stdin().read_to_string(&mut password)?;
         let password=password.trim_end_matches(['\r','\n']);if password.len()<12{return Err("password must be at least 12 bytes".into());}
         let salt=SaltString::generate(&mut OsRng);let hash=Argon2::default().hash_password(password.as_bytes(),&salt).map_err(|e|e.to_string())?;
         let mut secret=[0u8;20];OsRng.fill_bytes(&mut secret);
-        println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={}",match Secret::Raw(secret.to_vec()).to_encoded() { Secret::Encoded(s)=>s, _=>unreachable!() });return Ok(());
+        let secret=match Secret::Raw(secret.to_vec()).to_encoded() { Secret::Encoded(s)=>s, _=>unreachable!() };
+        let user=std::env::args().nth(2).unwrap_or_else(||"admin".into());
+        print_enrollment(&user,&secret)?;
+        println!("BABEL_PASSWORD_HASH={hash}\\nBABEL_TOTP_SECRET={secret}");return Ok(());
     }
     let user=std::env::var("BABEL_USER")?;let hash=std::env::var("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|e|e.to_string())?;
     let secret=Secret::Encoded(std::env::var("BABEL_TOTP_SECRET")?).to_bytes()?;
