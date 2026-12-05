@@ -15,7 +15,7 @@ fn credential_epoch(a: &App) -> String { digest(&format!("{}\0{}\0{}", a.user, a
 type ErrCode=StatusCode;
 type Api=Result<Json<Value>,ErrCode>;
 type Shared=Arc<App>;
-struct App { db:Mutex<Connection>, packs:Vec<Pack>, user:String, hash:String, totp:TOTP, auth:Mutex<Auth>, secure:bool }
+struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:String, totp:TOTP, auth:Mutex<Auth>, secure:bool }
 #[derive(Default)]
 struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64> }
 struct Session { expires:Instant, exercise:Option<Exercise> }
@@ -63,7 +63,8 @@ async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
 }
 async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
-    let packs:Vec<_>=a.packs.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
+    let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let packs:Vec<_>=catalog.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
     let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
     let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
@@ -73,7 +74,8 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST);}
-    let p=a.packs.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
+    let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
@@ -84,7 +86,8 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
 async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
-    let p=&a.packs[e.pack];let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
+    let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
     let value=v.value.as_deref().unwrap_or("");
     let mut result=json!({});
     match v.kind.as_str(){
@@ -107,8 +110,8 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
 }
 async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
     {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;}
-    let card=a.packs.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::NOT_FOUND)?;
-    if card.image.is_none(){let svg=builtin_image(&a.packs[p].id,&card.id).ok_or(StatusCode::NOT_FOUND)?;return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
+    let (pack_id,card)={let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let pack=catalog.get(p).ok_or(StatusCode::NOT_FOUND)?;(pack.id.clone(),pack.cards.get(c).cloned().ok_or(StatusCode::NOT_FOUND)?)};
+    if card.image.is_none(){let svg=builtin_image(&pack_id,&card.id).ok_or(StatusCode::NOT_FOUND)?;return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let name=card.image.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     let root=std::fs::canonicalize("/data/packs").map_err(internal)?;
     let path=std::fs::canonicalize(root.join(name)).map_err(|_|StatusCode::NOT_FOUND)?;
@@ -119,22 +122,30 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
 }
 async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
     let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&a,&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
-        e.score.hint("audio",if ["production","video"].contains(&a.packs[p].cards[c].kind.as_str()){1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
-    let voice=match lang.as_str(){"zh-TW"=>"zh-TW-HsiaoChenNeural","ja"=>"ja-JP-NanamiNeural","ko"=>"ko-KR-SunHiNeural","th"=>"th-TH-PremwadeeNeural",_=>return Err(StatusCode::BAD_REQUEST)};
+        let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let card=catalog.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::CONFLICT)?;e.score.hint("audio",if ["production","video"].contains(&card.kind.as_str()){1}else{0}); (e.lang.clone(),card.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?[0].clone())};
+    let path=generate_audio(&lang,&phrase).await?;
+    let bytes=tokio::fs::read(path).await.map_err(internal)?;
+    Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
+async fn generate_audio(lang:&str,phrase:&str)->Result<String,ErrCode>{
+    let voice=match lang{"zh-TW"=>"zh-TW-HsiaoChenNeural","ja"=>"ja-JP-NanamiNeural","ko"=>"ko-KR-SunHiNeural","th"=>"th-TH-PremwadeeNeural",_=>return Err(StatusCode::BAD_REQUEST)};
     // Content-addressed cache; no user input is used as a path or shell command.
     use std::hash::{Hash,Hasher};
     let mut hasher=std::collections::hash_map::DefaultHasher::new();voice.hash(&mut hasher);phrase.hash(&mut hasher);
     let path=format!("/data/audio/{:016x}.mp3",hasher.finish());
     if !std::path::Path::new(&path).exists(){
         let tmp=format!("/data/audio/{}.tmp.mp3",token());
-        let mut cmd=tokio::process::Command::new("edge-tts");cmd.kill_on_drop(true).args(["--voice",voice,"--text",&phrase,"--write-media",&tmp]);
+        let mut cmd=tokio::process::Command::new("edge-tts");cmd.kill_on_drop(true).args(["--voice",voice,"--text",phrase,"--write-media",&tmp]);
         let result=tokio::time::timeout(Duration::from_secs(30),cmd.status()).await;
         if !matches!(result,Ok(Ok(s)) if s.success()){let _=tokio::fs::remove_file(&tmp).await;return Err(StatusCode::BAD_GATEWAY);}
         tokio::fs::rename(tmp,&path).await.map_err(internal)?;
     }
-    let bytes=tokio::fs::read(path).await.map_err(internal)?;
-    Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+    Ok(path)
 }
+// Studio implementation shares the authenticated session and parser.
+#[path = "studio/mod.rs"]
+mod studio;
+use studio::*;
 fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
     if pack!="starter.food"{return None;}
     Some(match card {
@@ -216,7 +227,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
-    let a=Arc::new(App{db:Mutex::new(db),packs,user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
