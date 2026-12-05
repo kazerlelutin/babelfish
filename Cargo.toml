@@ -7,9 +7,10 @@ default-run = "babelfish"
 default = []
 desktop = ["dep:gtk4"]
 
-web = ["dep:axum", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rusqlite", "dep:argon2", "dep:totp-rs", "dep:rand", "dep:hex", "dep:tower-http"]
+web = ["dep:axum", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rusqlite", "dep:argon2", "dep:totp-rs", "dep:rand", "dep:hex", "dep:tower-http", "dep:qrcode"]
 
 [dependencies]
+qrcode = { version = "0.14", default-features = false, optional = true }
 axum = { version = "0.8", optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
