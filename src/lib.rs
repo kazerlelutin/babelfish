@@ -7,6 +7,9 @@ pub struct Card {
     pub id: String,
     pub context: String,
     pub image: Option<String>,
+    pub youtube: Option<String>,
+    pub start: Option<u32>,
+    pub end: Option<u32>,
     pub kind: String,
     pub answers: BTreeMap<String, Vec<String>>,
 }
@@ -45,8 +48,15 @@ pub fn parse(input: &str) -> Result<Pack, String> {
         } else if key == "image" {
             if card.image.is_some() || !value.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) { return Err(err("invalid image path")); }
             card.image = Some(value.into());
+        } else if key == "youtube" {
+            if card.youtube.is_some() || value.len()!=11 || !value.bytes().all(|b|b.is_ascii_alphanumeric() || b"-_".contains(&b)) {return Err(err("invalid YouTube ID"));}
+            card.youtube=Some(value.into());
+        } else if key == "start" || key == "end" {
+            let time=value.parse::<u32>().map_err(|_|err("invalid video seconds"))?;
+            let slot=if key=="start"{&mut card.start}else{&mut card.end};
+            if slot.replace(time).is_some(){return Err(err("duplicate timestamp"));}
         } else if key == "kind" {
-            if !card.kind.is_empty() || !["production", "dictation", "script"].contains(&value) { return Err(err("invalid kind")); }
+            if !card.kind.is_empty() || !["production", "dictation", "script", "video"].contains(&value) { return Err(err("invalid kind")); }
             card.kind = value.into();
         } else if LANGS.contains(&key) {
             if value.chars().any(|c| c.is_ascii_alphabetic()) { return Err(err("Latin letters forbidden in answers")); }
@@ -56,6 +66,7 @@ pub fn parse(input: &str) -> Result<Pack, String> {
     if pack.cards.is_empty() { return Err("empty pack".into()); }
     for c in &mut pack.cards {
         if c.kind.is_empty() { c.kind = "production".into(); }
+        if c.kind=="video" {if c.youtube.is_none() || c.end.unwrap_or(0)<=c.start.unwrap_or(0) || c.answers.len()!=1 {return Err(format!("{}: video requires ID, valid interval and one language",c.id));}} else if c.youtube.is_some() || c.start.is_some() || c.end.is_some(){return Err(format!("{}: video fields require kind video",c.id));}
         if (c.kind == "production" && c.context.is_empty() && c.image.is_none()) || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.is_empty() {
             return Err(format!("{}: requires answers and visual context for production", c.id));
         }
@@ -103,6 +114,7 @@ mod tests {
     #[test] fn bad_pack() { assert!(parse("@babel 2").is_err()); assert!(parse("@babel 1\n@id x\n[a]\ncontext: 🍎\nja: apple").is_err()); }
     #[test] fn score() { let mut s=Score::default(); s.hint("ko",3); s.hint("ko",3); s.mistakes=1; assert_eq!(s.points(),5); }
     #[test] fn single_language() { let p=parse("@babel 1\n@id script\n[a]\nkind: script\nja: あ").unwrap(); assert_eq!(p.cards[0].answers.len(),1); }
+    #[test] fn video() {let p=parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 2\nend: 5\nja: 水").unwrap();assert_eq!(p.cards[0].end,Some(5));assert!(parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 5\nend: 2\nja: 水").is_err());}
     #[test] fn nfc() { assert!(matches("가", &["가".into()])); }
     #[test] fn answers() { assert!(matches(" ご飯。 ", &["ご飯".into()])); assert!(!matches("ごはん", &["ご飯".into()])); }
 }

@@ -8,6 +8,10 @@ use rand::{RngCore,rngs::OsRng};
 use totp_rs::{TOTP,Algorithm,Secret};
 use rusqlite::{Connection,params};
 use unicode_segmentation::UnicodeSegmentation;
+use sha2::{Sha256, Digest};
+const SESSION_SECONDS: u64 = 30 * 24 * 3600;
+fn digest(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
+fn credential_epoch(a: &App) -> String { digest(&format!("{}\0{}\0{}", a.user, a.hash, std::env::var("BABEL_TOTP_SECRET").unwrap_or_default())) }
 type ErrCode=StatusCode;
 type Api=Result<Json<Value>,ErrCode>;
 type Shared=Arc<App>;
@@ -19,10 +23,14 @@ struct Exercise { pack:usize, card:usize, lang:String, score:Score, done:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn cookie(h:&HeaderMap)->Option<String>{h.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
-fn session<'a>(auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,ErrCode>{
+fn session<'a>(a: &App, auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,ErrCode>{
     let id=cookie(h).ok_or(StatusCode::UNAUTHORIZED)?;
     auth.sessions.retain(|_,s|s.expires>Instant::now());
-    auth.sessions.get_mut(&id).ok_or(StatusCode::UNAUTHORIZED)
+    if id.len()!=64 || !id.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(StatusCode::UNAUTHORIZED);}
+    let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let expiry=db.query_row("SELECT expires FROM sessions WHERE token=?1 AND epoch=?2 AND expires>?3",params![digest(&id),credential_epoch(a),now() as i64],|r|r.get::<_,i64>(0));
+    let expiry=match expiry {Ok(v)=>v as u64,Err(rusqlite::Error::QueryReturnedNoRows)=>{auth.sessions.remove(&id);return Err(StatusCode::UNAUTHORIZED)},Err(e)=>return Err(internal(e))};
+    Ok(auth.sessions.entry(id).or_insert_with(||Session{expires:Instant::now()+Duration::from_secs(expiry.saturating_sub(now())),exercise:None}))
 }
 fn internal<E:std::fmt::Display>(e:E)->ErrCode{eprintln!("{e}");StatusCode::INTERNAL_SERVER_ERROR}
 #[derive(Deserialize)] struct Login { user:String,password:String,code:String }
@@ -41,19 +49,20 @@ async fn login(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Login>)->Result<R
     auth.last_step=Some(step);
     auth.sessions.retain(|_,s|s.expires>Instant::now());
     
-    if let Some(old)=cookie(&h){auth.sessions.remove(&old);}
+    if let Some(old)=cookie(&h){auth.sessions.remove(&old);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&old)]).map_err(internal)?;}
     let id=token();
-    auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(12*3600),exercise:None});
-    let c=format!("babel_session={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{}",if a.secure{"; Secure"}else{""});
+    {let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;db.execute("DELETE FROM sessions WHERE expires<=?1 OR epoch<>?2",params![now() as i64,credential_epoch(&a)]).map_err(internal)?;db.execute("INSERT INTO sessions(token,expires,epoch) VALUES(?1,?2,?3)",params![digest(&id),(now()+SESSION_SECONDS) as i64,credential_epoch(&a)]).map_err(internal)?;}
+    auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(SESSION_SECONDS),exercise:None});
+    let c=format!("babel_session={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}{}",if a.secure{"; Secure"}else{""});
     Ok(([(header::SET_COOKIE,c)],Json(json!({"ok":true}))).into_response())
 }
 async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    if let Some(id)=cookie(&h){auth.sessions.remove(&id);}
+    if let Some(id)=cookie(&h){auth.sessions.remove(&id);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&id)]).map_err(internal)?;}
     Ok(([(header::SET_COOKIE,format!("babel_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}))],Json(json!({"ok":true}))).into_response())
 }
 async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&mut auth,&h)?;
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
     let packs:Vec<_>=a.packs.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
     let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
@@ -62,18 +71,18 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
 }
 #[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize> }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&mut auth,&h)?;
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST);}
     let p=a.packs.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&c.image.is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
 async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&mut auth,&h)?;
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
     let p=&a.packs[e.pack];let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
     let value=v.value.as_deref().unwrap_or("");
@@ -81,7 +90,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     match v.kind.as_str(){
         "hint"=>{let other=c.answers.get(value).filter(|_|value!=e.lang).ok_or(StatusCode::BAD_REQUEST)?;e.score.hint(value,3);result["text"]=json!(other[0]);},
         "first"=>{e.score.hint("first",2);result["text"]=json!(answers[0].graphemes(true).next().unwrap_or(""));},
-        "audio"=>{e.score.hint("audio",if c.kind=="production"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
+        "audio"=>{e.score.hint("audio",if c.kind=="production" || c.kind=="video"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
         "answer"|"skip"=>{
             if v.kind=="answer"&&value.trim().is_empty(){return Err(StatusCode::BAD_REQUEST);}
             let correct=babelfish::matches(value,answers);
@@ -97,8 +106,9 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     result["score"]=json!(e.score.points());Ok(Json(result))
 }
 async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
-    {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&mut auth,&h)?;}
+    {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;}
     let card=a.packs.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::NOT_FOUND)?;
+    if card.image.is_none(){let svg=builtin_image(&a.packs[p].id,&card.id).ok_or(StatusCode::NOT_FOUND)?;return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let name=card.image.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     let root=std::fs::canonicalize("/data/packs").map_err(internal)?;
     let path=std::fs::canonicalize(root.join(name)).map_err(|_|StatusCode::NOT_FOUND)?;
@@ -108,8 +118,8 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     Ok(([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
 }
 async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
-    let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
-        e.score.hint("audio",if a.packs[p].cards[c].kind=="production"{1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
+    let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&a,&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
+        e.score.hint("audio",if ["production","video"].contains(&a.packs[p].cards[c].kind.as_str()){1}else{0}); (e.lang.clone(),a.packs[p].cards[c].answers[&e.lang][0].clone())};
     let voice=match lang.as_str(){"zh-TW"=>"zh-TW-HsiaoChenNeural","ja"=>"ja-JP-NanamiNeural","ko"=>"ko-KR-SunHiNeural","th"=>"th-TH-PremwadeeNeural",_=>return Err(StatusCode::BAD_REQUEST)};
     // Content-addressed cache; no user input is used as a path or shell command.
     use std::hash::{Hash,Hasher};
@@ -124,6 +134,24 @@ async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     }
     let bytes=tokio::fs::read(path).await.map_err(internal)?;
     Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
+fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
+    if pack!="starter.food"{return None;}
+    Some(match card {
+        "rice"=>include_str!("../../packs/illustrations/rice.svg"),
+        "water"=>include_str!("../../packs/illustrations/water.svg"),
+        "apple"=>include_str!("../../packs/illustrations/apple.svg"),
+        "egg"=>include_str!("../../packs/illustrations/egg.svg"),
+        "tea"=>include_str!("../../packs/illustrations/tea.svg"),
+        "cat"=>include_str!("../../packs/illustrations/cat.svg"),
+        "dog"=>include_str!("../../packs/illustrations/dog.svg"),
+        "book"=>include_str!("../../packs/illustrations/book.svg"),
+        "bus"=>include_str!("../../packs/illustrations/bus.svg"),
+        "three"=>include_str!("../../packs/illustrations/three.svg"),
+        "eat-rice"=>include_str!("../../packs/illustrations/eat-rice.svg"),
+        "drink-water"=>include_str!("../../packs/illustrations/drink-water.svg"),
+        _=>return None,
+    })
 }
 fn enrollment_uri(user: &str, secret: &str) -> String {
     fn encode(s: &str) -> String {
@@ -184,7 +212,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
-    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0);")?;
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
     let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
