@@ -1,0 +1,215 @@
+@babel 1
+@id pathway.zh.restaurant
+@title 中文 · 餐廳與點餐
+
+[water-discover]
+kind: discovery
+stage: discovery
+concept: food.water
+context: 💧
+image: builtin/water.svg
+zh-TW: 水
+
+[tea-discover]
+kind: discovery
+stage: discovery
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+zh-TW: 茶
+
+[rice-discover]
+kind: discovery
+stage: discovery
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+zh-TW: 飯
+
+[noodles-discover]
+kind: discovery
+stage: discovery
+concept: food.noodles
+context: 🍜
+image: builtin/noodles.svg
+zh-TW: 麵
+
+[water-practice]
+kind: recognize
+stage: vocabulary
+concept: food.water
+context: 💧
+image: builtin/water.svg
+tile: 水
+tile: 茶
+tile: 飯
+tile: 麵
+zh-TW: 水
+
+[tea-practice]
+kind: recognize
+stage: vocabulary
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+tile: 茶
+tile: 水
+tile: 飯
+tile: 麵
+zh-TW: 茶
+
+[rice-practice]
+kind: recognize
+stage: vocabulary
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+tile: 飯
+tile: 茶
+tile: 水
+tile: 麵
+zh-TW: 飯
+
+[noodles-practice]
+kind: recognize
+stage: vocabulary
+concept: food.noodles
+context: 🍜
+image: builtin/noodles.svg
+tile: 麵
+tile: 飯
+tile: 茶
+tile: 水
+zh-TW: 麵
+
+[water-recall]
+kind: production
+stage: review
+concept: food.water
+context: 💧
+image: builtin/water.svg
+zh-TW: 水
+
+[tea-recall]
+kind: production
+stage: review
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+zh-TW: 茶
+
+[rice-recall]
+kind: production
+stage: review
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+zh-TW: 飯
+
+[noodles-recall]
+kind: production
+stage: review
+concept: food.noodles
+context: 🍜
+image: builtin/noodles.svg
+zh-TW: 麵
+
+[cup-discover]
+kind: discovery
+stage: discovery
+concept: order.water
+context: 1️⃣💧
+zh-TW: 一杯水
+
+[bowl-discover]
+kind: discovery
+stage: discovery
+concept: order.noodles
+context: 1️⃣🍜
+zh-TW: 一碗麵
+
+[price-discover]
+kind: discovery
+stage: discovery
+concept: restaurant.price
+context: 💰❓
+zh-TW: 多少錢
+
+[bill-discover]
+kind: discovery
+stage: discovery
+concept: restaurant.bill
+context: 🧾
+zh-TW: 買單
+
+[cup-practice]
+kind: compose
+stage: vocabulary
+concept: order.water
+context: 1️⃣💧
+tile: 一
+tile: 杯
+tile: 水
+tile: 碗
+zh-TW: 一杯水
+
+[bowl-practice]
+kind: compose
+stage: vocabulary
+concept: order.noodles
+context: 1️⃣🍜
+tile: 一
+tile: 碗
+tile: 麵
+tile: 杯
+zh-TW: 一碗麵
+
+[price-practice]
+kind: compose
+stage: vocabulary
+concept: restaurant.price
+context: 💰❓
+tile: 多
+tile: 少
+tile: 錢
+tile: 杯
+zh-TW: 多少錢
+
+[bill-practice]
+kind: compose
+stage: vocabulary
+concept: restaurant.bill
+context: 🧾
+tile: 買
+tile: 單
+tile: 水
+tile: 茶
+zh-TW: 買單
+
+[cup-recall]
+kind: production
+stage: review
+concept: order.water
+context: 1️⃣💧
+zh-TW: 一杯水
+
+[bowl-recall]
+kind: production
+stage: review
+concept: order.noodles
+context: 1️⃣🍜
+zh-TW: 一碗麵
+
+[price-recall]
+kind: production
+stage: review
+concept: restaurant.price
+context: 💰❓
+zh-TW: 多少錢
+
+[bill-recall]
+kind: production
+stage: review
+concept: restaurant.bill
+context: 🧾
+zh-TW: 買單
