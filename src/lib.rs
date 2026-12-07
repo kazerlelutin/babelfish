@@ -14,6 +14,8 @@ pub struct Card {
     pub end: Option<u32>,
     pub kind: String,
     pub stage: Option<String>,
+    pub concept: Option<String>,
+    pub skill: Option<String>,
     pub tiles: Vec<String>,
     pub strokes: Vec<Vec<(u16,u16)>>,
     pub answers: BTreeMap<String, Vec<String>>,
@@ -25,6 +27,14 @@ pub struct Pack {
     pub cards: Vec<Card>,
 }
 
+pub const SKILLS: [&str;5]=["recognition","listening","writing","handwriting","context"];
+impl Card {
+    pub fn learning_skill(&self)->&str {
+        self.skill.as_deref().unwrap_or(match self.kind.as_str(){
+            "recognize"=>"recognition","dictation"=>"listening","trace"=>"handwriting","video"=>"context",_=>"writing"
+        })
+    }
+}
 pub fn parse(input: &str) -> Result<Pack, String> {
     let mut lines = input.lines().enumerate().filter(|(_, l)| {
         let l = l.trim(); !l.is_empty() && !l.starts_with('#')
@@ -77,6 +87,12 @@ pub fn parse(input: &str) -> Result<Pack, String> {
             }).collect::<Result<Vec<_>,String>>()?;
             if !(2..=128).contains(&points.len())||card.strokes.len()>=32{return Err(err("invalid stroke length or count"))}
             card.strokes.push(points);
+        } else if key == "concept" {
+            if card.concept.is_some() || !valid_id(value) || value.len()>160 {return Err(err("invalid concept id"));}
+            card.concept=Some(value.into());
+        } else if key == "skill" {
+            if card.skill.is_some() || !["recognition","listening","writing","handwriting","context"].contains(&value){return Err(err("invalid skill"));}
+            card.skill=Some(value.into());
         } else if key == "stage" {
             if card.stage.is_some() || !["discovery","vocabulary","comprehension","transcription","production","review"].contains(&value){return Err(err("invalid pathway stage"));}
             card.stage=Some(value.into());
@@ -147,6 +163,7 @@ pub fn speak(lang: &str, phrase: &str, speed: u32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn concept_metadata(){let p=parse("@babel 1\n@id test\n[a]\nkind: dictation\nconcept: food.water\nko: 물\n[b]\nkind: script\nconcept: food.water\nskill: writing\nko: 물").unwrap();assert_eq!(p.cards[0].concept.as_deref(),Some("food.water"));assert_eq!(p.cards[0].learning_skill(),"listening");assert_eq!(p.cards[1].learning_skill(),"writing");assert!(parse("@babel 1\n@id test\n[a]\nkind: script\nskill: invalid\nko: 물").is_err());}
     #[test] fn starter() {
         let p = parse(include_str!("../packs/starter.babel")).unwrap();
         assert!(p.cards.len() >= 12);
