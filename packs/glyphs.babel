@@ -1,0 +1,79 @@
+@babel 1
+@id starter.glyphs
+[zh-one]
+kind: trace
+stroke: 150,500 850,500
+zh-TW: 一
+[zh-two]
+kind: trace
+stroke: 260,330 740,330
+stroke: 120,690 880,690
+zh-TW: 二
+[zh-three]
+kind: trace
+stroke: 250,230 750,230
+stroke: 300,480 700,480
+stroke: 120,770 880,770
+zh-TW: 三
+[ja-shi]
+kind: recognize
+tile: シ
+tile: ツ
+tile: ソ
+tile: ン
+ja: シ
+[ja-tsu]
+kind: recognize
+tile: シ
+tile: ツ
+tile: ソ
+tile: ン
+ja: ツ
+[ja-neko]
+kind: compose
+tile: ね
+tile: こ
+tile: め
+tile: ぬ
+ja: ねこ
+[ja-two]
+kind: trace
+stroke: 260,330 740,330
+stroke: 120,690 880,690
+ja: 二
+[ko-water]
+kind: recognize
+tile: 물
+tile: 불
+tile: 풀
+tile: 볼
+ko: 물
+[ko-cat]
+kind: compose
+tile: 고
+tile: 양
+tile: 이
+tile: 오
+ko: 고양이
+[th-ko]
+kind: recognize
+tile: ก
+tile: ถ
+tile: ภ
+tile: ค
+th: ก
+[th-cat]
+kind: compose
+tile: แ
+tile: ม
+tile: ว
+tile: น
+th: แมว
+[th-rice]
+kind: compose
+tile: ข
+tile: ้
+tile: า
+tile: ว
+tile: ค
+th: ข้าว

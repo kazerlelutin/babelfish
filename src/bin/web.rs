@@ -86,7 +86,7 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
@@ -98,13 +98,14 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let value=v.value.as_deref().unwrap_or("");
     let mut result=json!({});
     match v.kind.as_str(){
+        "model"=>{if c.kind!="trace"{return Err(StatusCode::BAD_REQUEST)} e.score.hint("model",2);},
         "hint"=>{let other=c.answers.get(value).filter(|_|value!=e.lang).ok_or(StatusCode::BAD_REQUEST)?;e.score.hint(value,3);result["text"]=json!(other[0]);},
         "first"=>{e.score.hint("first",2);result["text"]=json!(answers[0].graphemes(true).next().unwrap_or(""));},
         "audio"=>{e.score.hint("audio",if c.kind=="production" || c.kind=="video"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
-        "answer"|"skip"=>{
+        "trace"|"answer"|"skip"=>{
             if v.kind=="answer"&&value.trim().is_empty(){return Err(StatusCode::BAD_REQUEST);}
-            let correct=babelfish::matches(value,answers);
-            if v.kind=="answer"&&!correct{e.score.mistakes=e.score.mistakes.saturating_add(1);result["text"]=json!("×");}
+            let correct=if v.kind=="trace"{if c.kind!="trace"{return Err(StatusCode::BAD_REQUEST)} let strokes:Vec<Vec<(u16,u16)>>=serde_json::from_str(value).map_err(|_|StatusCode::BAD_REQUEST)?;trace_matches(&strokes,&c.strokes)}else{if c.kind=="trace"&&v.kind!="skip"{return Err(StatusCode::BAD_REQUEST)}babelfish::matches(value,answers)};
+            if v.kind!="skip"&&!correct{e.score.mistakes=e.score.mistakes.saturating_add(1);result["text"]=json!("×");}
             else {
                 let points=if v.kind=="skip"{0}else{e.score.points()};
                 a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("INSERT INTO attempts(ts,pack,card,lang,points,assistance,mistakes) VALUES(?,?,?,?,?,?,?)",params![now() as i64,p.id,c.id,e.lang,points,e.score.spent,e.score.mistakes]).map_err(internal)?;
@@ -153,6 +154,26 @@ async fn generate_audio(lang:&str,phrase:&str)->Result<String,ErrCode>{
 #[path = "studio/mod.rs"]
 mod studio;
 use studio::*;
+// Compare ordered stroke geometry on the normalized 1000 x 1000 canvas.
+fn trace_matches(actual:&[Vec<(u16,u16)>],model:&[Vec<(u16,u16)>])->bool{
+    if actual.len()!=model.len()||actual.is_empty(){return false}
+    fn distance(a:(u16,u16),b:(u16,u16))->f64{(f64::from(a.0)-f64::from(b.0)).hypot(f64::from(a.1)-f64::from(b.1))}
+    fn samples(p:&[(u16,u16)])->Vec<(u16,u16)>{
+        let mut lengths=vec![0.0];for w in p.windows(2){lengths.push(lengths.last().copied().unwrap()+distance(w[0],w[1]));}
+        let total=*lengths.last().unwrap();
+        (0..=16).map(|i|{let target=total*i as f64/16.;let j=lengths.partition_point(|&x|x<target).clamp(1,p.len()-1);let d=lengths[j]-lengths[j-1];let t=if d>0.{(target-lengths[j-1])/d}else{0.};let a=p[j-1];let b=p[j];((f64::from(a.0)+(f64::from(b.0)-f64::from(a.0))*t) as u16,(f64::from(a.1)+(f64::from(b.1)-f64::from(a.1))*t) as u16)}).collect()
+    }
+    actual.iter().zip(model).all(|(a,b)|{
+        if !(2..=2048).contains(&a.len())||a.iter().any(|&(x,y)|x>1000||y>1000){return false}
+        let aa=samples(a);let bb=samples(b);let ds:Vec<_>=aa.iter().zip(bb).map(|(&x,y)|distance(x,y)).collect();
+        ds[0]<180.&&ds[16]<180.&&ds.iter().sum::<f64>()/17.<115.&&ds.iter().all(|&d|d<260.)
+    })
+}
+#[cfg(test)]
+mod trace_tests{
+    use super::*;
+    #[test]fn ordered_geometry(){let m=vec![vec![(100,500),(900,500)]];assert!(trace_matches(&m,&m));assert!(!trace_matches(&[vec![(900,500),(100,500)]],&m));assert!(!trace_matches(&[vec![(100,500),(100,500)]],&m));}
+}
 fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
     if pack!="starter.food"{return None;}
     Some(match card {
@@ -231,7 +252,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
-    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
