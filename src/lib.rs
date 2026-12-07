@@ -13,6 +13,8 @@ pub struct Card {
     pub end: Option<u32>,
     pub kind: String,
     pub stage: Option<String>,
+    pub tiles: Vec<String>,
+    pub strokes: Vec<Vec<(u16,u16)>>,
     pub answers: BTreeMap<String, Vec<String>>,
 }
 #[derive(Debug, Clone)]
@@ -57,11 +59,23 @@ pub fn parse(input: &str) -> Result<Pack, String> {
             let time=value.parse::<u32>().map_err(|_|err("invalid video seconds"))?;
             let slot=if key=="start"{&mut card.start}else{&mut card.end};
             if slot.replace(time).is_some(){return Err(err("duplicate timestamp"));}
+         } else if key == "tile" {
+            if value.chars().any(|c|c.is_ascii_alphabetic()||c.is_whitespace())||value.len()>48||card.tiles.len()>=24{return Err(err("invalid tile"));}
+            card.tiles.push(value.into());
+        } else if key == "stroke" {
+            let points=value.split_whitespace().map(|p|{
+                let (x,y)=p.split_once(',').ok_or_else(||err("expected x,y"))?;
+                let x=x.parse::<u16>().map_err(|_|err("invalid x"))?;
+                let y=y.parse::<u16>().map_err(|_|err("invalid y"))?;
+                if x>1000||y>1000{return Err(err("coordinate outside 0..1000"))}Ok((x,y))
+            }).collect::<Result<Vec<_>,String>>()?;
+            if !(2..=128).contains(&points.len())||card.strokes.len()>=32{return Err(err("invalid stroke length or count"))}
+            card.strokes.push(points);
         } else if key == "stage" {
             if card.stage.is_some() || !["discovery","vocabulary","comprehension","transcription","production","review"].contains(&value){return Err(err("invalid pathway stage"));}
             card.stage=Some(value.into());
         } else if key == "kind" {
-            if !card.kind.is_empty() || !["production", "dictation", "script", "video"].contains(&value) { return Err(err("invalid kind")); }
+            if !card.kind.is_empty() || !["production", "dictation", "script", "video", "trace", "compose", "recognize"].contains(&value) { return Err(err("invalid kind")); }
             card.kind = value.into();
         } else if LANGS.contains(&key) {
             if value.chars().any(|c| c.is_ascii_alphabetic()) { return Err(err("Latin letters forbidden in answers")); }
@@ -72,11 +86,25 @@ pub fn parse(input: &str) -> Result<Pack, String> {
     for c in &mut pack.cards {
         if c.kind.is_empty() { c.kind = "production".into(); }
         if c.kind=="video" {if c.youtube.is_none() || c.end.unwrap_or(0)<=c.start.unwrap_or(0) || c.answers.len()!=1 {return Err(format!("{}: video requires ID, valid interval and one language",c.id));}} else if c.youtube.is_some() || c.start.is_some() || c.end.is_some(){return Err(format!("{}: video fields require kind video",c.id));}
+        if ["trace","compose","recognize"].contains(&c.kind) && c.answers.len()!=1{return Err(format!("{}: writing cards must be monolingual",c.id));}
+        if c.kind=="trace" && (c.strokes.is_empty() || c.answers.values().any(|a|a.len()!=1)){return Err(format!("{}: trace needs a model and one answer",c.id));}
+        if c.kind!="trace" && !c.strokes.is_empty(){return Err(format!("{}: strokes require trace",c.id));}
+        if ["compose","recognize"].contains(&c.kind) {if c.tiles.len()<2 || c.tiles.len()>24{return Err(format!("{}: requires 2–24 tiles",c.id));}let a=c.answers.values().next().unwrap();if !a.iter().any(|v| if c.kind=="recognize" {c.tiles.contains(v)} else {tile_possible(v,&c.tiles)}){return Err(format!("{}: tiles cannot form answer",c.id));}}else if !c.tiles.is_empty(){return Err(format!("{}: tiles require compose or recognize",c.id));}
         if (c.kind == "production" && c.context.is_empty() && c.image.is_none()) || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.is_empty() {
             return Err(format!("{}: requires answers and visual context for production", c.id));
         }
     }
     Ok(pack)
+}
+fn tile_possible(answer:&str,tiles:&[String])->bool{
+    // Bounded search, using each tile at most once.
+    fn walk(s:&str,tiles:&[String],used:u32,budget:&mut usize)->bool{
+        if s.is_empty(){return true}
+        if *budget==0{return false}*budget-=1;
+        for (i,t) in tiles.iter().enumerate(){if used&(1<<i)==0{if let Some(rest)=s.strip_prefix(t){if walk(rest,tiles,used|(1<<i),budget){return true}}}}
+        false
+    }
+    walk(answer,tiles,0,&mut 100_000)
 }
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
@@ -120,6 +148,7 @@ mod tests {
     #[test] fn score() { let mut s=Score::default(); s.hint("ko",3); s.hint("ko",3); s.mistakes=1; assert_eq!(s.points(),5); }
     #[test] fn single_language() { let p=parse("@babel 1\n@id script\n[a]\nkind: script\nja: あ").unwrap(); assert_eq!(p.cards[0].answers.len(),1); }
     #[test] fn video() {let p=parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 2\nend: 5\nja: 水").unwrap();assert_eq!(p.cards[0].end,Some(5));assert!(parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 5\nend: 2\nja: 水").is_err());}
+    #[test] fn writing_cards(){assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かな").is_ok());assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かか").is_err());assert!(parse("@babel 1\n@id a\n[x]\nkind: trace\nstroke: 100,200 900,200\nzh-TW: 一").is_ok());}
     #[test] fn nfc() { assert!(matches("가", &["가".into()])); }
     #[test] fn answers() { assert!(matches(" ご飯。 ", &["ご飯".into()])); assert!(!matches("ごはん", &["ご飯".into()])); }
 }
