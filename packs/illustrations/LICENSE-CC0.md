@@ -1,0 +1,1 @@
+The original illustrations noodles.svg and sushi.svg are offered under CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/ . This notice does not change the license of the other existing assets.
