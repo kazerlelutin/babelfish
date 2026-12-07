@@ -142,7 +142,7 @@ pub async fn studio_audio(State(a):State<Shared>,h:HeaderMap,Json(v):Json<AudioR
 pub async fn studio_subtitles(State(a):State<Shared>,h:HeaderMap,Json(v):Json<SubtitleRequest>)->Api{
     authorize(&a,&h)?;
     let cues=match babelfish::subtitles::parse(&v.source){Ok(c)=>c,Err(e)=>return Ok(Json(json!({"valid":false,"error":e})))};
-    let rows:Vec<_>=cues.iter().map(|c|{let result=babelfish::subtitles::card_source(c,&v.video,&v.lang);json!({"start":c.start_ms,"end":c.end_ms,"text":c.text,"source":result.as_ref().ok(),"error":result.as_ref().err()})}).collect();
+    let rows:Vec<_>=cues.iter().map(|c|{let result=babelfish::subtitles::card_source(c,&v.video,&v.lang);let cleaned=babelfish::subtitles::clean_text(&c.text,&v.lang);json!({"start":c.start_ms,"end":c.end_ms,"text":cleaned,"original":c.text,"source":result.as_ref().ok(),"error":result.as_ref().err()})}).collect();
     Ok(Json(json!({"valid":true,"cues":rows})))
 }
 
