@@ -144,3 +144,34 @@ pub async fn studio_subtitles(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Su
     let rows:Vec<_>=cues.iter().map(|c|{let result=babelfish::subtitles::card_source(c,&v.video,&v.lang);json!({"start":c.start_ms,"end":c.end_ms,"text":c.text,"source":result.as_ref().ok(),"error":result.as_ref().err()})}).collect();
     Ok(Json(json!({"valid":true,"cues":rows})))
 }
+
+#[derive(Deserialize)] pub struct MediaMetadata{path:String,description:String,concept:String,tags:String,author:String,source:String,license:String}
+fn asset_path(path:&str)->bool{
+ let Some(name)=path.strip_prefix("assets/") else{return false};
+ let Some((hash,ext))=name.split_once('.') else{return false};
+ hash.len()==64&&hash.bytes().all(|b|b.is_ascii_hexdigit())&&["png","jpg","webp"].contains(&ext)
+}
+pub async fn studio_media_catalog(State(a):State<Shared>,h:HeaderMap)->Api{
+ authorize(&a,&h)?;
+ let packs=sources()?;let mut assets=std::collections::BTreeMap::<String,Value>::new();
+ let dir=root().join("assets");if dir.exists(){for e in std::fs::read_dir(dir).map_err(internal)?{let e=e.map_err(internal)?;let path=format!("assets/{}",e.file_name().to_string_lossy());if asset_path(&path)&&e.file_type().map_err(internal)?.is_file(){assets.insert(path.clone(),json!({"path":path,"description":"","concept":"","tags":"","author":"","source":"","license":"","uses":[]}));}}}
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let mut q=db.prepare("SELECT path,description,concept,tags,author,source,license FROM media_metadata").map_err(internal)?;
+ let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,json!({"path":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"concept":r.get::<_,String>(2)?,"tags":r.get::<_,String>(3)?,"author":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,"license":r.get::<_,String>(6)?,"uses":[]})))).map_err(internal)?;
+ for row in rows{let (path,v)=row.map_err(internal)?;if assets.contains_key(&path){assets.insert(path,v);}}
+ let mut missing=std::collections::BTreeMap::<String,Value>::new();
+ for (_,_,p) in &packs{for c in &p.cards{if let Some(path)=&c.image{
+ let usage=json!({"pack":p.id,"title":p.title,"card":c.id,"concept":c.concept});
+ if let Some(asset)=assets.get_mut(path){asset["uses"].as_array_mut().unwrap().push(usage);}
+ else if !root().join(path).is_file(){let key=if let (Some(concept),Some(brief))=(&c.concept,&c.image_brief){format!("{}\n{}",concept,brief)}else{path.clone()};let item=missing.entry(key).or_insert_with(||json!({"path":path,"description":c.image_brief,"concept":c.concept,"uses":[]}));item["uses"].as_array_mut().unwrap().push(usage);}
+ }}}
+ Ok(Json(json!({"assets":assets.into_values().collect::<Vec<_>>(),"missing":missing.into_values().collect::<Vec<_>>()})))
+}
+pub async fn studio_media_metadata(State(a):State<Shared>,h:HeaderMap,Json(v):Json<MediaMetadata>)->Api{
+ authorize(&a,&h)?;
+ if !asset_path(&v.path)||!root().join(&v.path).is_file(){return Err(StatusCode::NOT_FOUND)}
+ if [&v.description,&v.concept,&v.tags,&v.author,&v.source,&v.license].iter().any(|s|s.chars().count()>1000){return Err(StatusCode::BAD_REQUEST)}
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ db.execute("INSERT INTO media_metadata(path,description,concept,tags,author,source,license) VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET description=excluded.description,concept=excluded.concept,tags=excluded.tags,author=excluded.author,source=excluded.source,license=excluded.license",params![v.path,v.description,v.concept,v.tags,v.author,v.source,v.license]).map_err(internal)?;
+ Ok(Json(json!({"ok":true})))
+}
