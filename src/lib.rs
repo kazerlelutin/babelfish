@@ -97,7 +97,7 @@ pub fn parse(input: &str) -> Result<Pack, String> {
             if card.stage.is_some() || !["discovery","vocabulary","comprehension","transcription","production","review"].contains(&value){return Err(err("invalid pathway stage"));}
             card.stage=Some(value.into());
         } else if key == "kind" {
-            if !card.kind.is_empty() || !["production", "dictation", "script", "video", "trace", "compose", "recognize"].contains(&value) { return Err(err("invalid kind")); }
+            if !card.kind.is_empty() || !["production", "dictation", "script", "video", "trace", "compose", "recognize", "discovery"].contains(&value) { return Err(err("invalid kind")); }
             card.kind = value.into();
         } else if LANGS.contains(&key) {
             if value.chars().any(|c| c.is_ascii_alphabetic()) { return Err(err("Latin letters forbidden in answers")); }
@@ -164,6 +164,7 @@ pub fn speak(lang: &str, phrase: &str, speed: u32) -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test] fn concept_metadata(){let p=parse("@babel 1\n@id test\n[a]\nkind: dictation\nconcept: food.water\nko: 물\n[b]\nkind: script\nconcept: food.water\nskill: writing\nko: 물").unwrap();assert_eq!(p.cards[0].concept.as_deref(),Some("food.water"));assert_eq!(p.cards[0].learning_skill(),"listening");assert_eq!(p.cards[1].learning_skill(),"writing");assert!(parse("@babel 1\n@id test\n[a]\nkind: script\nskill: invalid\nko: 물").is_err());}
+    #[test] fn pedagogical_paths(){for src in [include_str!("../packs/thai-syllables.babel"),include_str!("../packs/chinese-restaurant.babel"),include_str!("../packs/japanese-menu.babel"),include_str!("../packs/korean-numbers-context.babel")]{let p=parse(src).unwrap();assert_eq!(p.cards.len(),24);assert_eq!(p.cards.iter().filter(|c|c.kind=="discovery").count(),8);}}
     #[test] fn starter() {
         let p = parse(include_str!("../packs/starter.babel")).unwrap();
         assert!(p.cards.len() >= 12);
