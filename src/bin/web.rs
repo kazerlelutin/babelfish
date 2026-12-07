@@ -131,7 +131,7 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
  let i=*i;s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
- Ok(Json(json!({"position":pos+1,"length":eligible.len(),"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+ Ok(Json(json!({"position":pos+1,"length":eligible.len(),"remaining":eligible.iter().filter(|x|x.0>=offset).count(),"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
@@ -140,7 +140,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
+    let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
     let mut result=json!({});
     match v.kind.as_str(){
