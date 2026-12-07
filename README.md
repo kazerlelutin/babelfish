@@ -31,3 +31,13 @@ Sélection des packs intégrés ou ouverture d'un fichier .babel local. Bouton a
 ## Web / VPS
 
 Voir [déploiement CapRover](docs/deployment.md). Serveur Rust Axum, SQLite, compte unique avec mot de passe Argon2id et TOTP, audio neuronal mis en cache. Dockerfile fourni.
+
+
+## Roadmap pédagogique
+
+- V0.7.4 : mode Apprentissage avec découverte non notée avant restitution des cartes inconnues ou en difficulté ; langue cible mise en évidence pendant les révisions mixtes.
+- V0.7.5 : clavier virtuel facultatif, en priorité PC. Clavier thaï Kedmanee, hangul avec composition des syllabes, kana et signes japonais ; pour le chinois traditionnel, étudier une méthode de saisie avec composition et candidats (zhuyin notamment). Ne pas limiter les réponses aux caractères proposés, ni afficher de romanisation dans les exercices. Conserver la saisie native, le curseur, les IME et les raccourcis ; ne pas pénaliser l'usage du clavier.
+- V0.7.6 : parcours progressifs par langue, médias originaux réutilisables, catalogue des SVG embarqués, découverte éditoriale explicite et répétition différée des nouveaux mots.
+- V0.8 : PWA, préchargement et pratique hors ligne.
+
+Le mode Apprentissage présente les variantes acceptées et permet d'écouter le mot avant de passer à l'exercice. La découverte seule n'attribue ni XP ni maîtrise ; la restitution utilise les règles habituelles. La première restitution guidée reste un exercice de consolidation, non une preuve de maîtrise durable. Les révisions espacées restent nécessaires.
