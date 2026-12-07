@@ -1,0 +1,52 @@
+@babel 1
+@id numbers.ko.native
+@title 한국어 · 고유어 수
+[n1]
+kind: dictation
+context: 고유어 수 · 1
+ko: 하나
+
+[n2]
+kind: dictation
+context: 고유어 수 · 2
+ko: 둘
+
+[n3]
+kind: dictation
+context: 고유어 수 · 3
+ko: 셋
+
+[n4]
+kind: dictation
+context: 고유어 수 · 4
+ko: 넷
+
+[n5]
+kind: dictation
+context: 고유어 수 · 5
+ko: 다섯
+
+[n6]
+kind: dictation
+context: 고유어 수 · 6
+ko: 여섯
+
+[n7]
+kind: dictation
+context: 고유어 수 · 7
+ko: 일곱
+
+[n8]
+kind: dictation
+context: 고유어 수 · 8
+ko: 여덟
+
+[n9]
+kind: dictation
+context: 고유어 수 · 9
+ko: 아홉
+
+[n10]
+kind: dictation
+context: 고유어 수 · 10
+ko: 열
