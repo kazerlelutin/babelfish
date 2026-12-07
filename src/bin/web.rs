@@ -71,7 +71,7 @@ async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
 async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let packs:Vec<_>=catalog.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
+    let packs:Vec<_>=catalog.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"title":p.title,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
     let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
     let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
@@ -144,8 +144,8 @@ async fn generate_audio(lang:&str,phrase:&str)->Result<String,ErrCode>{
     if !std::path::Path::new(&path).exists(){
         let tmp=format!("/data/audio/{}.tmp.mp3",token());
         let mut cmd=tokio::process::Command::new("edge-tts");cmd.kill_on_drop(true).args(["--voice",voice,"--text",phrase,"--write-media",&tmp]);
-        let result=tokio::time::timeout(Duration::from_secs(30),cmd.status()).await;
-        if !matches!(result,Ok(Ok(s)) if s.success()){let _=tokio::fs::remove_file(&tmp).await;return Err(StatusCode::BAD_GATEWAY);}
+        let result=tokio::time::timeout(Duration::from_secs(30),cmd.output()).await;
+        match result {Ok(Ok(out)) if out.status.success()=>{},other=>{match other{Ok(Ok(out))=>eprintln!("TTS failed ({}): {}",out.status,String::from_utf8_lossy(&out.stderr).chars().take(500).collect::<String>()),Ok(Err(e))=>eprintln!("TTS launch failed: {e}"),Err(_)=>eprintln!("TTS timed out")}let _=tokio::fs::remove_file(&tmp).await;return Err(StatusCode::BAD_GATEWAY)}}
         tokio::fs::rename(tmp,&path).await.map_err(internal)?;
     }
     Ok(path)

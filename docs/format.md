@@ -13,7 +13,7 @@ GTK4 et IME, images locales, dictée, voix interchangeables, vidéos locales et 
 
 ## Parcours vidéo web
 
-Une carte `kind: video` est monolingue et doit contenir `youtube: ID` (11 caractères), `start: 12`, `end: 18` en secondes et les variantes de transcription relues. Les cartes sont présentées dans l'ordre du pack. Le lecteur YouTube embarqué permet de rejouer le segment, sans import automatique de sous-titres. La vidéo doit autoriser l'intégration. Le CLI et GTK ne lisent pas les vidéos. Ne pas publier de transcription non autorisée. Les identifiants et temps doivent être vérifiés avant publication.
+Une carte `kind: video` peut contenir plusieurs langues et doit contenir `youtube: ID` (11 caractères), `start: 12`, `end: 18` en secondes et les variantes de transcription relues. Les cartes sont présentées dans l'ordre du pack. Le lecteur YouTube embarqué permet de rejouer le segment, sans import automatique de sous-titres. La vidéo doit autoriser l'intégration. Le CLI et GTK ne lisent pas les vidéos. Ne pas publier de transcription non autorisée. Les identifiants et temps doivent être vérifiés avant publication.
 
 Les 12 illustrations SVG originales de starter.food sont intégrées au serveur et utilisées même si le pack historique est déjà sur le volume. Les images personnalisées PNG/JPEG/WebP restent prioritaires. Les SVG externes ne sont pas acceptés.
 
@@ -34,3 +34,7 @@ Exemple de structure : des cartes production avec images (stage vocabulary), pui
 `kind: trace` : une seule langue et réponse, lignes `stroke: 150,500 850,500` (coordonnées entières normalisées 0–1000, un trait par ligne). La correction compare le nombre, l'ordre, la direction et la géométrie des traits avec une tolérance fixe. Le modèle visuel coûte 2 XP. Ce n'est pas un moteur OCR ni un modèle exhaustif de calligraphie. Le modèle est fourni au navigateur et peut être inspecté par un utilisateur technique, comme les ressources pédagogiques. 
 
 `kind: recognize` : une langue et 2–24 lignes `tile:` contenant la réponse et des distracteurs. `kind: compose` : une langue et des tuiles dont une combinaison ordonnée forme une variante acceptée ; chaque tuile est utilisable une fois. Les tuiles sont mélangées par le serveur. Les trois modes utilisent l'audio comme consigne gratuite. Les tuiles composent une chaîne Unicode, sans moteur de composition jamo. Le pack starter.glyphs contient des modèles originaux simples, à vérifier pédagogiquement. Les nouveaux modes interactifs sont web uniquement ; le CLI et GTK ne présentent pas leurs contrôles dédiés.
+
+## Titres et sous-titres multilingues
+
+`@title` est facultatif, après `@id`, avant les cartes (160 caractères maximum). Il est modifiable sans changer les identifiants de progression. Dans l’atelier, importer les sous-titres d’une autre langue pour la même vidéo en mode association : un chevauchement unique d’au moins 65 % (rapport à la durée maximale des deux intervalles) est nécessaire. Vérifier les associations, notamment les découpages différents ; les passages non associés ne sont pas ajoutés automatiquement. Les autres langues deviennent des réponses de pratique et des indices, pas des pistes de sous-titres incrustées au lecteur YouTube.

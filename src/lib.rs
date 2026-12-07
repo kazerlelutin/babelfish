@@ -20,6 +20,7 @@ pub struct Card {
 #[derive(Debug, Clone)]
 pub struct Pack {
     pub id: String,
+    pub title: Option<String>,
     pub cards: Vec<Card>,
 }
 
@@ -32,11 +33,12 @@ pub fn parse(input: &str) -> Result<Pack, String> {
     let (_, id) = lines.next().ok_or("missing pack id")?;
     let id = id.trim().strip_prefix("@id ").ok_or("expected @id")?;
     if !valid_id(id) { return Err("invalid pack id".into()); }
-    let mut pack = Pack { id: id.into(), cards: Vec::new() };
+    let mut pack = Pack { id: id.into(), title: None, cards: Vec::new() };
     let mut seen = BTreeSet::new();
     for (n, raw) in lines {
         let l = raw.trim();
         let err = |s: &str| format!("line {}: {}", n+1, s);
+        if let Some(title)=l.strip_prefix("@title "){if !pack.cards.is_empty() || pack.title.is_some() || title.trim().is_empty() || title.chars().count()>160{return Err(err("invalid pack title"));}pack.title=Some(title.trim().into());continue;}
         if let Some(id) = l.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             if !valid_id(id) || !seen.insert(id.to_owned()) { return Err(err("invalid or duplicate card id")); }
             pack.cards.push(Card { id: id.into(), ..Card::default() });
@@ -85,7 +87,7 @@ pub fn parse(input: &str) -> Result<Pack, String> {
     if pack.cards.is_empty() { return Err("empty pack".into()); }
     for c in &mut pack.cards {
         if c.kind.is_empty() { c.kind = "production".into(); }
-        if c.kind=="video" {if c.youtube.is_none() || c.end.unwrap_or(0)<=c.start.unwrap_or(0) || c.answers.len()!=1 {return Err(format!("{}: video requires ID, valid interval and one language",c.id));}} else if c.youtube.is_some() || c.start.is_some() || c.end.is_some(){return Err(format!("{}: video fields require kind video",c.id));}
+        if c.kind=="video" {if c.youtube.is_none() || c.end.unwrap_or(0)<=c.start.unwrap_or(0) {return Err(format!("{}: video requires ID and valid interval",c.id));}} else if c.youtube.is_some() || c.start.is_some() || c.end.is_some(){return Err(format!("{}: video fields require kind video",c.id));}
         if ["trace","compose","recognize"].contains(&c.kind.as_str()) && c.answers.len()!=1{return Err(format!("{}: writing cards must be monolingual",c.id));}
         if c.kind=="trace" && (c.strokes.is_empty() || c.answers.values().any(|a|a.len()!=1)){return Err(format!("{}: trace needs a model and one answer",c.id));}
         if c.kind!="trace" && !c.strokes.is_empty(){return Err(format!("{}: strokes require trace",c.id));}
@@ -149,6 +151,7 @@ mod tests {
     #[test] fn single_language() { let p=parse("@babel 1\n@id script\n[a]\nkind: script\nja: あ").unwrap(); assert_eq!(p.cards[0].answers.len(),1); }
     #[test] fn video() {let p=parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 2\nend: 5\nja: 水").unwrap();assert_eq!(p.cards[0].end,Some(5));assert!(parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 5\nend: 2\nja: 水").is_err());}
     #[test] fn writing_cards(){assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かな").is_ok());assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かか").is_err());assert!(parse("@babel 1\n@id a\n[x]\nkind: trace\nstroke: 100,200 900,200\nzh-TW: 一").is_ok());}
+    #[test] fn titled_multilingual_video(){let p=parse("@babel 1\n@id v\n@title Mon parcours\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 1\nend: 4\nja: 水\nko: 물").unwrap();assert_eq!(p.title.as_deref(),Some("Mon parcours"));assert_eq!(p.cards[0].answers.len(),2);}
     #[test] fn nfc() { assert!(matches("가", &["가".into()])); }
     #[test] fn answers() { assert!(matches(" ご飯。 ", &["ご飯".into()])); assert!(!matches("ごはん", &["ご飯".into()])); }
 }
