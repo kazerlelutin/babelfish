@@ -133,11 +133,23 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
  let i=*i;s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
- Ok(Json(card_payload(p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())))
+ Ok(Json(card_payload(&db,p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())?))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
-fn card_payload(p:&Pack,c:&babelfish::Card,i:usize,pack:usize,lang:&str,level:i64,position:usize,length:usize,remaining:usize)->Value{
- json!({"position":position,"length":length,"remaining":remaining,"pack":pack,"lang":lang,"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=lang).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",pack,i))}else{None}})
+fn concept_progress(db:&Connection,c:&babelfish::Card,lang:&str)->Result<Option<Value>,ErrCode>{
+ let Some(id)=c.concept.as_ref() else{return Ok(None)};
+ let mut levels=serde_json::Map::new();
+ for skill in babelfish::SKILLS {
+ let (level,_)=concept_level(db,id,lang,skill)?;
+ levels.insert(skill.into(),json!(level));
+ }
+ Ok(Some(json!({"skills":levels,"current":c.learning_skill()})))
+}
+fn concept_level(db:&Connection,id:&str,lang:&str,skill:&str)->Result<(i64,i64),ErrCode>{
+ match db.query_row("SELECT level,due FROM concept_mastery WHERE concept=?1 AND lang=?2 AND skill=?3",params![id,lang,skill],|r|Ok((r.get(0)?,r.get(1)?))){Ok(v)=>Ok(v),Err(rusqlite::Error::QueryReturnedNoRows)=>Ok((-1,0)),Err(e)=>Err(internal(e))}
+}
+fn card_payload(db:&Connection,p:&Pack,c:&babelfish::Card,i:usize,pack:usize,lang:&str,level:i64,position:usize,length:usize,remaining:usize)->Result<Value,ErrCode>{
+ Ok(json!({"position":position,"length":length,"remaining":remaining,"pack":pack,"lang":lang,"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"skill":c.learning_skill(),"concept_progress":concept_progress(db,c,lang)?,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=lang).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",pack,i))}else{None}}))
 }
 #[derive(Deserialize)]struct GlobalReview { #[serde(default)] restart:bool }
 async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalReview>)->Api{
@@ -155,7 +167,7 @@ async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalRev
  if let Some((ci,c))=p.cards.iter().enumerate().find(|(_,c)|&c.id==cid&&playable(c,lang)){
  let (level,_)=mastery(&db,pid,cid,lang)?;
  if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false});}
- return Ok(Json(card_payload(p,c,ci,pi,lang,level,q.cursor+1,q.cards.len(),q.cards.len()-q.cursor)))
+ return Ok(Json(card_payload(&db,p,c,ci,pi,lang,level,q.cursor+1,q.cards.len(),q.cards.len()-q.cursor)?))
  }}
  q.cursor+=1;s.exercise=None;
  }
@@ -186,8 +198,10 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
                 let (level,due)=schedule(level,due,t,e.score.spent==0&&e.score.mistakes==0,v.kind=="skip");
                 tx.execute("INSERT INTO attempts(ts,pack,card,lang,points,assistance,mistakes) VALUES(?,?,?,?,?,?,?)",params![t,p.id,c.id,e.lang,points,e.score.spent,e.score.mistakes]).map_err(internal)?;
                 tx.execute("INSERT INTO mastery(pack,card,lang,level,due) VALUES(?,?,?,?,?) ON CONFLICT(pack,card,lang) DO UPDATE SET level=excluded.level,due=excluded.due",params![p.id,c.id,e.lang,level,due]).map_err(internal)?;
+                if let Some(id)=c.concept.as_ref(){let skill=c.learning_skill();let (old,due)=concept_level(&tx,id,&e.lang,skill)?;let (next,due)=schedule(old,due,t,e.score.spent==0&&e.score.mistakes==0,v.kind=="skip");tx.execute("INSERT INTO concept_mastery(concept,lang,skill,level,due) VALUES(?,?,?,?,?) ON CONFLICT(concept,lang,skill) DO UPDATE SET level=excluded.level,due=excluded.due",params![id,e.lang,skill,next,due]).map_err(internal)?;}
+                let concept=concept_progress(&tx,c,&e.lang)?;
                 if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}tx.commit().map_err(internal)?;
-                e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points,"mastery":level,"due":due});
+                e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points,"mastery":level,"due":due,"concept_progress":concept});
             }
         },
         _=>return Err(StatusCode::BAD_REQUEST)
@@ -269,6 +283,7 @@ mod trace_tests{
     #[test]fn ordered_geometry(){let m=vec![vec![(100,500),(900,500)]];assert!(trace_matches(&m,&m));assert!(!trace_matches(&[vec![(900,500),(100,500)]],&m));assert!(!trace_matches(&[vec![(100,500),(100,500)]],&m));}
 }
 fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
+    if pack=="pathway.water"&&["image","audio"].contains(&card){return Some(include_str!("../../packs/illustrations/water.svg"));}
     if pack!="starter.food"&&pack!="pathway.restaurant"{return None;}
     Some(match card {
         "rice"=>include_str!("../../packs/illustrations/rice.svg"),
@@ -345,9 +360,9 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
-    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
     db.execute("INSERT OR IGNORE INTO mastery(pack,card,lang,level,due) SELECT pack,card,lang,0,0 FROM attempts GROUP BY pack,card,lang",[])?;
-    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel")),("water.babel",include_str!("../../packs/water.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
