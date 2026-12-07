@@ -184,7 +184,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
-    if e.studying {if v.kind!="study_done"{return Err(StatusCode::BAD_REQUEST)}e.studying=false;return Ok(Json(json!({"study_done":true,"score":10})));}
+    if e.studying {if v.kind!="study_done"{return Err(StatusCode::BAD_REQUEST)}e.studying=false;e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
     if v.kind=="study_done"{return Err(StatusCode::BAD_REQUEST)}
     let mut result=json!({});
     match v.kind.as_str(){
