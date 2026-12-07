@@ -136,3 +136,11 @@ pub async fn studio_audio(State(a):State<Shared>,h:HeaderMap,Json(v):Json<AudioR
     #[test]fn safe_pack_names(){assert!(safe_id("food.01"));assert!(!safe_id("../x"));assert!(!safe_id(".."));}
     #[test]fn draft_validation(){assert!(inspect("@babel 1\n@id test\n[a]\nkind: dictation\nja: 水").is_ok());assert!(inspect("@babel 1\n@id test\n[a]\nja: water").is_err());}
 }
+
+#[derive(Deserialize)]pub struct SubtitleRequest{source:String,video:String,lang:String}
+pub async fn studio_subtitles(State(a):State<Shared>,h:HeaderMap,Json(v):Json<SubtitleRequest>)->Api{
+    authorize(&a,&h)?;
+    let cues=match babelfish::subtitles::parse(&v.source){Ok(c)=>c,Err(e)=>return Ok(Json(json!({"valid":false,"error":e})))};
+    let rows:Vec<_>=cues.iter().map(|c|{let result=babelfish::subtitles::card_source(c,&v.video,&v.lang);json!({"start":c.start_ms,"end":c.end_ms,"text":c.text,"source":result.as_ref().ok(),"error":result.as_ref().err()})}).collect();
+    Ok(Json(json!({"valid":true,"cues":rows})))
+}
