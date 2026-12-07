@@ -6,7 +6,7 @@
 <p id="status" role="status" aria-live="polite"></p>
 <div class="layout"><aside class="panel stack"><h2>Bibliothèque</h2><button id="new">＋ Nouveau pack</button><button id="import">Importer .babel</button><input id="file" type="file" accept=".babel,text/plain" hidden><div id="packs" class="stack"></div></aside>
 <section class="panel stack"><div class="row"><h2 id="editorTitle">Nouveau pack</h2><span id="dirty" class="muted"></span></div><div class="row"><button id="validate">Valider</button><button id="save" class="primary">Enregistrer</button><button id="export">Exporter .babel</button></div><label for="source" class="muted">Source UTF-8</label><textarea id="source" spellcheck="false" wrap="off"></textarea>
-<details><summary>Ajouter une carte</summary><div class="stack"><label class="field">Identifiant<input id="cardId" placeholder="food.01"></label><label class="field">Type<select id="kind"><option>production</option><option>dictation</option><option>script</option><option>video</option></select></label><label class="field">Contexte visuel<input id="context" placeholder="🍚"></label><label class="field">Image (chemin)<input id="image"></label><div id="videoFields" hidden><label class="field">Identifiant YouTube<input id="youtube"></label><label class="field">Début (secondes)<input id="start" type="number" min="0"></label><label class="field">Fin (secondes)<input id="end" type="number" min="1"></label></div><div id="answerFields" class="stack"></div><button id="append">Ajouter au fichier</button></div></details>
+<details><summary>Importer un parcours vidéo (SRT / VTT)</summary><div class="stack"><label class="field">Identifiant YouTube<input id="subVideo" maxlength="11"></label><label class="field">Langue<select id="subLang"><option value="zh-TW">中文</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="th">ภาษาไทย</option></select></label><input id="subFile" type="file" accept=".srt,.vtt"><button id="subRead">Analyser les sous-titres</button><div class="row"><button id="subAll">Tout sélectionner</button><button id="subNone">Tout désélectionner</button></div><div id="subCues" class="stack" style="max-height:420px;overflow:auto"></div><button id="subAppend" disabled>Ajouter les extraits sélectionnés</button><p class="muted">Vérifier la transcription et les temps avant enregistrement. Les balises et textes latins doivent être retirés manuellement.</p></div></details><details><summary>Ajouter une carte</summary><div class="stack"><label class="field">Identifiant<input id="cardId" placeholder="food.01"></label><label class="field">Type<select id="kind"><option>production</option><option>dictation</option><option>script</option><option>video</option></select></label><label class="field">Contexte visuel<input id="context" placeholder="🍚"></label><label class="field">Image (chemin)<input id="image"></label><div id="videoFields" hidden><label class="field">Identifiant YouTube<input id="youtube"></label><label class="field">Début (secondes)<input id="start" type="number" min="0"></label><label class="field">Fin (secondes)<input id="end" type="number" min="1"></label></div><div id="answerFields" class="stack"></div><button id="append">Ajouter au fichier</button></div></details>
 <div class="media stack"><h3>Image locale</h3><input id="media" type="file" accept="image/png,image/jpeg,image/webp"><button id="upload">Importer et copier le chemin</button><small id="mediaPath" class="muted"></small></div></section>
 <section class="panel stack preview-panel"><h2>Prévisualisation</h2><div id="warnings" class="muted"></div><div id="cards" class="stack"></div><div id="preview" class="stack" hidden><div id="visual" class="preview"></div><div id="answers"></div></div><div class="media stack"><h3>Préparer les audios</h3><p class="muted">Génère les premières variantes du pack enregistré. Les fichiers restent dans le cache serveur.</p><button id="generate" disabled>Générer le pack</button><button id="stop" disabled>Arrêter après cet audio</button><progress id="progress" value="0" max="1"></progress><p id="audioStatus" class="muted"></p></div></section></div></main>
 <script>
@@ -33,4 +33,27 @@ $('upload').onclick=()=>run(async()=>{const f=$('media').files[0];if(!f)throw Er
 $('generate').onclick=async()=>{if(busy||generating||changed()||!parsed?.valid||!original)return;generating=true;cancel=false;changed();$('stop').disabled=false;const jobs=parsed.cards.flatMap(c=>Object.keys(c.answers).map(lang=>({pack:original,card:c.id,lang})));let done=0,failed=0;$('progress').max=jobs.length||1;$('progress').value=0;try{for(const job of jobs){if(cancel)break;try{await api('/api/studio/audio',job)}catch(e){failed++;if(e.message==='Connexion requise')break}done++;$('progress').value=done;$('audioStatus').textContent=done+' / '+jobs.length+' · '+failed+' erreurs'}}finally{generating=false;$('stop').disabled=true;changed();status((cancel?'Interrompu':'Terminé')+' · '+(done-failed)+' audios · '+failed+' erreurs',failed>0)}};
 $('stop').onclick=()=>{cancel=true;$('stop').disabled=true};window.addEventListener('beforeunload',e=>{if(changed()||generating){e.preventDefault();e.returnValue=''}});
 setSource('@babel 1\n@id nouveau.pack\n');list().catch(e=>status(e.message,true));
+
+let subtitleRows=[];
+$('subRead').onclick=()=>run(async()=>{
+ const f=$('subFile').files[0];if(!f||f.size>524288)throw Error('Choisir un fichier SRT/VTT de 512 Kio maximum');
+ const source=await f.text(),video=$('subVideo').value.trim(),lang=$('subLang').value;
+ const v=await api('/api/studio/subtitles',{source,video,lang});
+ if(!v.valid)throw Error(v.error);
+ subtitleRows=[];$('subCues').replaceChildren();
+ for(const cue of v.cues){const label=document.createElement('label');label.className='panel';const check=document.createElement('input');check.type='checkbox';check.checked=!!cue.source;check.disabled=!cue.source;const t=document.createElement('span');t.textContent=' '+(cue.start/1000).toFixed(3)+' – '+(cue.end/1000).toFixed(3)+' · '+cue.text;label.append(check,t);if(cue.error){const e=document.createElement('p');e.className='muted';e.textContent=cue.error;label.append(e)}$('subCues').append(label);subtitleRows.push({cue,check})}
+ $('subAppend').disabled=!subtitleRows.some(x=>x.cue.source);status(v.cues.length+' extraits analysés');
+});
+$('subAll').onclick=()=>subtitleRows.forEach(x=>{if(!x.check.disabled)x.check.checked=true});
+$('subNone').onclick=()=>subtitleRows.forEach(x=>x.check.checked=false);
+$('subAppend').onclick=()=>run(async()=>{
+ const selected=subtitleRows.filter(x=>x.check.checked&&x.cue.source);
+ if(!selected.length)return;
+ let source=$('source').value.trimEnd();
+ const ids=new Set(Array.from(source.matchAll(/^\[([^\]]+)\]\s*$/gm),m=>m[1]));
+ let added=0;
+ for(const {cue} of selected){const id=cue.source.split('\n')[0].slice(1,-1);if(ids.has(id))continue;ids.add(id);source+='\n\n'+cue.source.trimEnd();added++}
+ if(!added){status('Aucun nouvel extrait',true);return}
+ $('source').value=source+'\n';$('source').oninput();await validate();
+});
 </script></body></html>
