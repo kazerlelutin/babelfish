@@ -25,7 +25,8 @@ type Shared=Arc<App>;
 struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:String, totp:TOTP, auth:Mutex<Auth>, secure:bool }
 #[derive(Default)]
 struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64>, challenges:HashMap<String,(Instant,u8)>, last_code_attempt:Option<Instant> }
-struct Session { expires:Instant, exercise:Option<Exercise> }
+struct Session { expires:Instant, exercise:Option<Exercise>, review:Option<ReviewQueue> }
+struct ReviewQueue { cards:Vec<(String,String,String)>, cursor:usize }
 struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
@@ -37,7 +38,7 @@ fn session<'a>(a: &App, auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,
     let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let expiry=db.query_row("SELECT expires FROM sessions WHERE token=?1 AND epoch=?2 AND expires>?3",params![digest(&id),credential_epoch(a),now() as i64],|r|r.get::<_,i64>(0));
     let expiry=match expiry {Ok(v)=>v as u64,Err(rusqlite::Error::QueryReturnedNoRows)=>{let stored=db.query_row("SELECT expires,epoch FROM sessions WHERE token=?1",[digest(&id)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)));match stored{Ok((expires,epoch))=>{if expires<=now() as i64{eprintln!("Session rejected: expired")}else if epoch!=credential_epoch(a){eprintln!("Session rejected: credentials changed")}else{eprintln!("Session rejected: inconsistent session state")}},Err(rusqlite::Error::QueryReturnedNoRows)=>eprintln!("Session rejected: token absent from database"),Err(e)=>return Err(internal(e))};auth.sessions.remove(&id);return Err(StatusCode::UNAUTHORIZED)},Err(e)=>return Err(internal(e))};
-    Ok(auth.sessions.entry(id).or_insert_with(||Session{expires:Instant::now()+Duration::from_secs(expiry.saturating_sub(now())),exercise:None}))
+    Ok(auth.sessions.entry(id).or_insert_with(||Session{expires:Instant::now()+Duration::from_secs(expiry.saturating_sub(now())),exercise:None,review:None}))
 }
 fn internal<E:std::fmt::Display>(e:E)->ErrCode{eprintln!("{e}");StatusCode::INTERNAL_SERVER_ERROR}
 #[derive(Deserialize)] struct Login { user:String,password:String }
@@ -81,7 +82,7 @@ async fn verify_code(State(a):State<Shared>,h:HeaderMap,Json(v):Json<VerifyCode>
     if let Some(old)=cookie(&h){auth.sessions.remove(&old);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&old)]).map_err(internal)?;}
     let id=token();
     {let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;db.execute("DELETE FROM sessions WHERE expires<=?1 OR epoch<>?2",params![now() as i64,credential_epoch(&a)]).map_err(internal)?;db.execute("INSERT INTO sessions(token,expires,epoch) VALUES(?1,?2,?3)",params![digest(&id),(now()+SESSION_SECONDS) as i64,credential_epoch(&a)]).map_err(internal)?;}
-    auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(SESSION_SECONDS),exercise:None});
+    auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(SESSION_SECONDS),exercise:None,review:None});
     let c=format!("babel_session={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}{}",if a.secure{"; Secure"}else{""});
     let mut response=Json(json!({"ok":true})).into_response();response.headers_mut().append(header::SET_COOKIE,c.parse().map_err(internal)?);response.headers_mut().append(header::SET_COOKIE,format!("babel_challenge=; Path=/api/login; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}).parse().map_err(internal)?);Ok(response)
 }
@@ -115,24 +116,50 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  packs.push(json!({"index":i,"id":p.id,"title":p.title,"languages":languages,"progress":progress}));}
  let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
  let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
- let mut q=db.prepare("SELECT DISTINCT ts/86400 FROM attempts WHERE points>0 UNION SELECT DISTINCT ts/86400 FROM completed_days").map_err(internal)?;
- let days=q.query_map([],|r|r.get::<_,i64>(0)).map_err(internal)?.collect::<Result<std::collections::BTreeSet<_>,_>>().map_err(internal)?;
+ let mut q=db.prepare("SELECT ts FROM attempts WHERE points>0 UNION SELECT ts FROM completed_days").map_err(internal)?;
+ let timestamps=q.query_map([],|r|r.get::<_,i64>(0)).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;let days=timestamps.iter().map(|t|t.div_euclid(86400)).collect::<std::collections::BTreeSet<_>>();
  let today=t/86400;
- Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
+ Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"activity":timestamps,"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
 }
 #[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
  if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST)}
  let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ s.review=None;
  let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
  let i=*i;s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
- Ok(Json(json!({"position":pos+1,"length":eligible.len(),"remaining":eligible.iter().filter(|x|x.0>=offset).count(),"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+ Ok(Json(card_payload(p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
+}
+fn card_payload(p:&Pack,c:&babelfish::Card,i:usize,pack:usize,lang:&str,level:i64,position:usize,length:usize,remaining:usize)->Value{
+ json!({"position":position,"length":length,"remaining":remaining,"pack":pack,"lang":lang,"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=lang).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",pack,i))}else{None}})
+}
+#[derive(Deserialize)]struct GlobalReview { #[serde(default)] restart:bool }
+async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalReview>)->Api{
+ let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
+ let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ if v.restart||s.review.is_none(){
+ let mut due_cards=vec![];let t=now() as i64;
+ for p in catalog.iter(){for c in &p.cards{for l in LANGS{if !playable(c,l){continue}let(level,due)=mastery(&db,&p.id,&c.id,l)?;if level>=0&&due<=t{due_cards.push((due,p.id.clone(),c.id.clone(),l.to_owned()))}}}}
+ due_cards.sort();s.review=Some(ReviewQueue{cards:due_cards.into_iter().map(|(_,p,c,l)|(p,c,l)).collect(),cursor:0});s.exercise=None;
+ }else if s.exercise.as_ref().is_some_and(|e|e.done){if let Some(q)=s.review.as_mut(){q.cursor+=1} s.exercise=None;}
+ let q=s.review.as_mut().ok_or(StatusCode::CONFLICT)?;
+ while let Some((pid,cid,lang))=q.cards.get(q.cursor){
+ if let Some((pi,p))=catalog.iter().enumerate().find(|(_,p)|&p.id==pid){
+ if let Some((ci,c))=p.cards.iter().enumerate().find(|(_,c)|&c.id==cid&&playable(c,lang)){
+ let (level,_)=mastery(&db,pid,cid,lang)?;
+ if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false});}
+ return Ok(Json(card_payload(p,c,ci,pi,lang,level,q.cursor+1,q.cards.len(),q.cards.len()-q.cursor)))
+ }}
+ q.cursor+=1;s.exercise=None;
+ }
+ s.review=None;s.exercise=None;Ok(Json(json!({"end":true})))
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
 async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
@@ -324,7 +351,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
 
