@@ -70,15 +70,15 @@ home().catch(e=>{if(e.status===401){resetLogin();screen('login')}else{$('error')
 
 let keyboardEnabled=localStorage.getItem('babel.keyboard')==='on',keyboardShift=false,kanaMode='hira',keyboardLang='',hangulAnchor=null,physicalComposing=false;
 const thaiRows=[
- ['ๅ','/','-','ภ','ถ','ุ','ึ','ค','ต','จ','ข','ช'],
+ ['_','ๅ','/','-','ภ','ถ','ุ','ึ','ค','ต','จ','ข','ช'],
  ['ๆ','ไ','ำ','พ','ะ','ั','ี','ร','น','ย','บ','ล','ฃ'],
  ['ฟ','ห','ก','ด','เ','้','่','า','ส','ว','ง'],
  ['ผ','ป','แ','อ','ิ','ื','ท','ม','ใ','ฝ']
 ],thaiShiftRows=[
- ['+','๑','๒','๓','๔','ู','฿','๕','๖','๗','๘','๙'],
+ ['%','+','๑','๒','๓','๔','ู','฿','๕','๖','๗','๘','๙'],
  ['๐','"','ฎ','ฑ','ธ','ํ','๊','ณ','ฯ','ญ','ฐ',',','ฅ'],
  ['ฤ','ฆ','ฏ','โ','ฌ','็','๋','ษ','ศ','ซ','.'],
- ['(','ข','ฉ','ฮ','ฺ','์','?','ฒ','ฬ','ฦ']
+ ['(',')','ฉ','ฮ','ฺ','์','?','ฒ','ฬ','ฦ']
 ];
 const koreanRows=[Array.from('ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ'),Array.from('ㅁㄴㅇㄹㅎㅗㅓㅏㅣ'),Array.from('ㅋㅌㅊㅍㅠㅜㅡ')];
 const koreanShiftRows=[Array.from('ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ'),koreanRows[1],koreanRows[2]];
