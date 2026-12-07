@@ -79,7 +79,7 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
         s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
