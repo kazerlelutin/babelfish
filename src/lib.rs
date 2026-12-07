@@ -1,3 +1,4 @@
+pub mod subtitles;
 use unicode_normalization::UnicodeNormalization;
 use std::collections::{BTreeMap, BTreeSet};
 
