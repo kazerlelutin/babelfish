@@ -75,31 +75,31 @@ tile: ื
 th: ี
 
 [ko-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.ko
-context: ก ไก่
+context: 🔊
 th: ก
 
 [mo-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.mo
-context: ม ม้า
+context: 🔊
 th: ม
 
 [aa-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.aa
-context: สระ า
+context: 🔊
 th: า
 
 [ii-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.ii
-context: สระ ี
+context: 🔊
 th: ี
 
 [kaa-discover]
@@ -175,29 +175,29 @@ tile: า
 th: มี
 
 [kaa-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.kaa
-context: ก + า
+context: 🔊
 th: กา
 
 [maa-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.maa
-context: ม + า
+context: 🔊
 th: มา
 
 [kii-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.kii
-context: ก + ี
+context: 🔊
 th: กี
 
 [mii-recall]
-kind: production
+kind: dictation
 stage: review
 concept: thai.mii
-context: ม + ี
+context: 🔊
 th: มี
