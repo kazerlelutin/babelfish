@@ -96,7 +96,7 @@ const metaFields={description:'metaDescription',concept:'metaConcept',tags:'meta
 function libraryStatus(message){$('libraryStatus').textContent=message}
 function renderAssets(){
  const q=$('assetSearch').value.toLowerCase().trim().split(/\s+/).filter(Boolean);$('assetGrid').replaceChildren();
- for(const a of mediaCatalog.assets.filter(a=>q.every(t=>[a.description,a.concept,a.tags,a.author,a.license,...a.uses.map(u=>u.concept||'')].join(' ').toLowerCase().includes(t)))){
+ for(const a of mediaCatalog.assets.filter(a=>q.every(t=>[a.path,a.description,a.concept,a.tags,a.author,a.source,a.license,...a.uses.map(u=>[u.concept,u.pack,u.card].join(' '))].join(' ').toLowerCase().includes(t)))){
  const b=document.createElement('button');b.classList.toggle('selected',a.path===selectedAsset?.path);
  const img=document.createElement('img');img.loading='lazy';img.src='/api/studio/preview?path='+encodeURIComponent(a.path);img.alt='';
  const title=document.createElement('span');title.textContent=a.description||a.concept||a.path.slice(7,19);const sub=document.createElement('small');sub.textContent=a.uses.length+' carte(s) · '+(a.license||'Licence non renseignée');b.append(img,title,sub);b.onclick=()=>{selectAsset(a);renderAssets()};$('assetGrid').append(b)
