@@ -26,7 +26,7 @@ struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:Str
 #[derive(Default)]
 struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64> }
 struct Session { expires:Instant, exercise:Option<Exercise> }
-struct Exercise { pack:usize, card:usize, lang:String, score:Score, done:bool }
+struct Exercise { id:String, pack:usize, card:usize, lang:String, score:Score, done:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn cookie(h:&HeaderMap)->Option<String>{h.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
@@ -85,12 +85,13 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
     let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
     let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
     if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
-        s.exercise=Some(Exercise{pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
+        s.exercise=Some(Exercise{id:token(),pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
         Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
     }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
 async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
+    if v.kind=="audio"{return prepare_exercise_audio(&a,&h).await;}
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -101,7 +102,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
         "model"=>{if c.kind!="trace"{return Err(StatusCode::BAD_REQUEST)} e.score.hint("model",2);},
         "hint"=>{let other=c.answers.get(value).filter(|_|value!=e.lang).ok_or(StatusCode::BAD_REQUEST)?;e.score.hint(value,3);result["text"]=json!(other[0]);},
         "first"=>{e.score.hint("first",2);result["text"]=json!(answers[0].graphemes(true).next().unwrap_or(""));},
-        "audio"=>{e.score.hint("audio",if c.kind=="production" || c.kind=="video"{1}else{0});result["audio"]=json!(format!("/api/audio/{}/{}",e.pack,e.card));},
+
         "trace"|"answer"|"skip"=>{
             if v.kind=="answer"&&value.trim().is_empty(){return Err(StatusCode::BAD_REQUEST);}
             let correct=if v.kind=="trace"{if c.kind!="trace"{return Err(StatusCode::BAD_REQUEST)} let strokes:Vec<Vec<(u16,u16)>>=serde_json::from_str(value).map_err(|_|StatusCode::BAD_REQUEST)?;trace_matches(&strokes,&c.strokes)}else{if c.kind=="trace"&&v.kind!="skip"{return Err(StatusCode::BAD_REQUEST)}babelfish::matches(value,answers)};
@@ -128,9 +129,24 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     let bytes=tokio::fs::read(path).await.map_err(internal)?;
     Ok(([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
 }
+async fn prepare_exercise_audio(a:&Shared,h:&HeaderMap)->Api{
+    let (id,pack,card,lang,phrase,cost)={
+        let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+        let e=session(a,&mut auth,h)?.exercise.as_ref().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
+        let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+        let c=catalog.get(e.pack).and_then(|p|p.cards.get(e.card)).ok_or(StatusCode::CONFLICT)?;
+        let phrase=c.answers.get(&e.lang).and_then(|v|v.first()).ok_or(StatusCode::CONFLICT)?.clone();
+        (e.id.clone(),e.pack,e.card,e.lang.clone(),phrase,if ["production","video"].contains(&c.kind.as_str()){1}else{0})
+    };
+    if generate_audio(&lang,&phrase).await.is_err(){return Ok(Json(json!({"audio_error":true})))}
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let e=session(a,&mut auth,h)?.exercise.as_mut().filter(|e|e.id==id&&!e.done).ok_or(StatusCode::CONFLICT)?;
+    e.score.hint("audio",cost);
+    Ok(Json(json!({"score":e.score.points(),"audio":format!("/api/audio/{pack}/{card}")})))
+}
 async fn audio(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)>)->Result<Response,ErrCode>{
-    let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&a,&mut auth,&h)?.exercise.as_mut().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::FORBIDDEN)?;
-        let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let card=catalog.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::CONFLICT)?;e.score.hint("audio",if ["production","video"].contains(&card.kind.as_str()){1}else{0}); (e.lang.clone(),card.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?[0].clone())};
+    let (lang,phrase)={let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let e=session(&a,&mut auth,&h)?.exercise.as_ref().filter(|e|e.pack==p&&e.card==c&&!e.done).ok_or(StatusCode::CONFLICT)?;
+        let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let card=catalog.get(p).and_then(|p|p.cards.get(c)).ok_or(StatusCode::CONFLICT)?;(e.lang.clone(),card.answers.get(&e.lang).and_then(|v|v.first()).ok_or(StatusCode::CONFLICT)?.clone())};
     let path=generate_audio(&lang,&phrase).await?;
     let bytes=tokio::fs::read(path).await.map_err(internal)?;
     Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
@@ -141,11 +157,12 @@ async fn generate_audio(lang:&str,phrase:&str)->Result<String,ErrCode>{
     use std::hash::{Hash,Hasher};
     let mut hasher=std::collections::hash_map::DefaultHasher::new();voice.hash(&mut hasher);phrase.hash(&mut hasher);
     let path=format!("/data/audio/{:016x}.mp3",hasher.finish());
-    if !std::path::Path::new(&path).exists(){
+    if !std::fs::metadata(&path).is_ok_and(|m|m.is_file()&&m.len()>0){
         let tmp=format!("/data/audio/{}.tmp.mp3",token());
         let mut cmd=tokio::process::Command::new("edge-tts");cmd.kill_on_drop(true).args(["--voice",voice,"--text",phrase,"--write-media",&tmp]);
         let result=tokio::time::timeout(Duration::from_secs(30),cmd.output()).await;
         match result {Ok(Ok(out)) if out.status.success()=>{},other=>{match other{Ok(Ok(out))=>eprintln!("TTS failed ({}): {}",out.status,String::from_utf8_lossy(&out.stderr).chars().take(500).collect::<String>()),Ok(Err(e))=>eprintln!("TTS launch failed: {e}"),Err(_)=>eprintln!("TTS timed out")}let _=tokio::fs::remove_file(&tmp).await;return Err(StatusCode::BAD_GATEWAY)}}
+        if !tokio::fs::metadata(&tmp).await.is_ok_and(|m|m.is_file()&&m.len()>0){let _=tokio::fs::remove_file(&tmp).await;eprintln!("TTS returned empty audio");return Err(StatusCode::BAD_GATEWAY)}
         tokio::fs::rename(tmp,&path).await.map_err(internal)?;
     }
     Ok(path)
