@@ -24,7 +24,7 @@ type Api=Result<Json<Value>,ErrCode>;
 type Shared=Arc<App>;
 struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:String, totp:TOTP, auth:Mutex<Auth>, secure:bool }
 #[derive(Default)]
-struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64> }
+struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64>, challenges:HashMap<String,(Instant,u8)>, last_code_attempt:Option<Instant> }
 struct Session { expires:Instant, exercise:Option<Exercise> }
 struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
@@ -40,15 +40,37 @@ fn session<'a>(a: &App, auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,
     Ok(auth.sessions.entry(id).or_insert_with(||Session{expires:Instant::now()+Duration::from_secs(expiry.saturating_sub(now())),exercise:None}))
 }
 fn internal<E:std::fmt::Display>(e:E)->ErrCode{eprintln!("{e}");StatusCode::INTERNAL_SERVER_ERROR}
-#[derive(Deserialize)] struct Login { user:String,password:String,code:String }
-async fn login(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Login>)->Result<Response,ErrCode>{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+#[derive(Deserialize)] struct Login { user:String,password:String }
+async fn login(State(a):State<Shared>,Json(v):Json<Login>)->Result<Response,ErrCode>{
+    {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     if auth.last_attempt.is_some_and(|t|t.elapsed()<Duration::from_secs(3)){return Err(StatusCode::TOO_MANY_REQUESTS);}
-    auth.last_attempt=Some(Instant::now());
-    let hash=PasswordHash::new(&a.hash).map_err(internal)?;
-    let password_ok=Argon2::default().verify_password(v.password.as_bytes(),&hash).is_ok();
+    auth.last_attempt=Some(Instant::now());}
+    let hash=a.hash.clone();let password=v.password;
+    let password_ok=tokio::task::spawn_blocking(move||PasswordHash::new(&hash).ok().is_some_and(|h|Argon2::default().verify_password(password.as_bytes(),&h).is_ok())).await.map_err(internal)?;
+    if !password_ok||v.user!=a.user{return Err(StatusCode::UNAUTHORIZED)}
+    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    auth.challenges.retain(|_,(expiry,_)|*expiry>Instant::now());
+    if auth.challenges.len()>=100{return Err(StatusCode::TOO_MANY_REQUESTS)}
+    let id=token();auth.challenges.insert(digest(&id),(Instant::now()+Duration::from_secs(300),0));
+    let cookie=format!("babel_challenge={id}; Path=/api/login; HttpOnly; SameSite=Strict; Max-Age=300{}",if a.secure{"; Secure"}else{""});
+    Ok(([(header::SET_COOKIE,cookie)],Json(json!({"totp_required":true}))).into_response())
+}
+#[derive(Deserialize)] struct VerifyCode { code:String }
+async fn verify_code(State(a):State<Shared>,h:HeaderMap,Json(v):Json<VerifyCode>)->Result<Response,ErrCode>{
+    let id=h.get(header::COOKIE).and_then(|v|v.to_str().ok()).and_then(|v|v.split(';').find_map(|s|s.trim().strip_prefix("babel_challenge="))).ok_or(StatusCode::UNAUTHORIZED)?;
+    if id.len()!=64||!id.bytes().all(|b|b.is_ascii_hexdigit()){return Err(StatusCode::UNAUTHORIZED)}
+    let key=digest(id);let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    auth.challenges.retain(|_,(expiry,_)|*expiry>Instant::now());
+    if !auth.challenges.contains_key(&key){return Err(StatusCode::UNAUTHORIZED)}
+    if auth.last_code_attempt.is_some_and(|t|t.elapsed()<Duration::from_secs(3)){return Err(StatusCode::TOO_MANY_REQUESTS)}
+    auth.last_code_attempt=Some(Instant::now());
     let t=now();let step=t/30;
-    if !password_ok||v.user!=a.user||auth.last_step.is_some_and(|s|s>=step)||!a.totp.check(&v.code,t){return Err(StatusCode::UNAUTHORIZED);}
+    if auth.last_step.is_some_and(|s|s>=step)||!a.totp.check(&v.code,t){
+        let attempts=&mut auth.challenges.get_mut(&key).unwrap().1;*attempts+=1;
+        if *attempts>=5{auth.challenges.remove(&key);return Err(StatusCode::UNAUTHORIZED)}
+        return Err(StatusCode::UNPROCESSABLE_ENTITY)
+    }
+    auth.challenges.remove(&key);
     // Persist the accepted time step so restarting the process cannot replay a code.
     {let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let changed=db.execute("UPDATE auth_state SET step=?1 WHERE id=1 AND step<?1",[step as i64]).map_err(internal)?;
@@ -61,7 +83,7 @@ async fn login(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Login>)->Result<R
     {let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;db.execute("DELETE FROM sessions WHERE expires<=?1 OR epoch<>?2",params![now() as i64,credential_epoch(&a)]).map_err(internal)?;db.execute("INSERT INTO sessions(token,expires,epoch) VALUES(?1,?2,?3)",params![digest(&id),(now()+SESSION_SECONDS) as i64,credential_epoch(&a)]).map_err(internal)?;}
     auth.sessions.insert(id.clone(),Session{expires:Instant::now()+Duration::from_secs(SESSION_SECONDS),exercise:None});
     let c=format!("babel_session={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}{}",if a.secure{"; Secure"}else{""});
-    Ok(([(header::SET_COOKIE,c)],Json(json!({"ok":true}))).into_response())
+    let mut response=Json(json!({"ok":true})).into_response();response.headers_mut().append(header::SET_COOKIE,c.parse().map_err(internal)?);response.headers_mut().append(header::SET_COOKIE,format!("babel_challenge=; Path=/api/login; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}).parse().map_err(internal)?);Ok(response)
 }
 async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -273,6 +295,6 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
