@@ -1,0 +1,222 @@
+@babel 1
+@id pathway.ja.menu
+@title 日本語 · メニューを読む
+
+[water-discover]
+kind: discovery
+stage: discovery
+concept: food.water
+context: 💧
+image: builtin/water.svg
+ja: みず
+
+[tea-discover]
+kind: discovery
+stage: discovery
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+ja: おちゃ
+
+[rice-discover]
+kind: discovery
+stage: discovery
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+ja: ごはん
+
+[noodles-discover]
+kind: discovery
+stage: discovery
+concept: food.ramen
+context: 🍜
+image: builtin/noodles.svg
+ja: ラーメン
+
+[water-practice]
+kind: compose
+stage: vocabulary
+concept: food.water
+context: 💧
+image: builtin/water.svg
+tile: み
+tile: ず
+tile: す
+tile: む
+ja: みず
+
+[tea-practice]
+kind: compose
+stage: vocabulary
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+tile: お
+tile: ち
+tile: ゃ
+tile: や
+ja: おちゃ
+
+[rice-practice]
+kind: compose
+stage: vocabulary
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+tile: ご
+tile: は
+tile: ん
+tile: ほ
+ja: ごはん
+
+[noodles-practice]
+kind: compose
+stage: vocabulary
+concept: food.ramen
+context: 🍜
+image: builtin/noodles.svg
+tile: ラ
+tile: ー
+tile: メ
+tile: ン
+tile: ル
+ja: ラーメン
+
+[water-recall]
+kind: production
+stage: review
+concept: food.water
+context: 💧
+image: builtin/water.svg
+ja: みず
+
+[tea-recall]
+kind: production
+stage: review
+concept: food.tea
+context: 🍵
+image: builtin/tea.svg
+ja: おちゃ
+
+[rice-recall]
+kind: production
+stage: review
+concept: food.rice
+context: 🍚
+image: builtin/rice.svg
+ja: ごはん
+
+[noodles-recall]
+kind: production
+stage: review
+concept: food.ramen
+context: 🍜
+image: builtin/noodles.svg
+ja: ラーメン
+
+[sushi-discover]
+kind: discovery
+stage: discovery
+concept: food.sushi
+context: 🍣
+image: builtin/sushi.svg
+ja: すし
+
+[menu-discover]
+kind: discovery
+stage: discovery
+concept: restaurant.menu
+context: 📋
+ja: メニュー
+
+[price-discover]
+kind: discovery
+stage: discovery
+concept: restaurant.price
+context: 💰❓
+ja: いくら
+
+[bill-discover]
+kind: discovery
+stage: discovery
+concept: restaurant.bill
+context: 🧾
+ja: おかいけい
+
+[sushi-practice]
+kind: compose
+stage: vocabulary
+concept: food.sushi
+context: 🍣
+image: builtin/sushi.svg
+tile: す
+tile: し
+tile: つ
+tile: そ
+ja: すし
+
+[menu-practice]
+kind: compose
+stage: vocabulary
+concept: restaurant.menu
+context: 📋
+tile: メ
+tile: ニ
+tile: ュ
+tile: ー
+tile: ユ
+ja: メニュー
+
+[price-practice]
+kind: compose
+stage: vocabulary
+concept: restaurant.price
+context: 💰❓
+tile: い
+tile: く
+tile: ら
+tile: り
+ja: いくら
+
+[bill-practice]
+kind: compose
+stage: vocabulary
+concept: restaurant.bill
+context: 🧾
+tile: お
+tile: か
+tile: い
+tile: け
+tile: い
+tile: こ
+ja: おかいけい
+
+[sushi-recall]
+kind: production
+stage: review
+concept: food.sushi
+context: 🍣
+image: builtin/sushi.svg
+ja: すし
+
+[menu-recall]
+kind: production
+stage: review
+concept: restaurant.menu
+context: 📋
+ja: メニュー
+
+[price-recall]
+kind: production
+stage: review
+concept: restaurant.price
+context: 💰❓
+ja: いくら
+
+[bill-recall]
+kind: production
+stage: review
+concept: restaurant.bill
+context: 🧾
+ja: おかいけい
