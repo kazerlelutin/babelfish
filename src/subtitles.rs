@@ -42,7 +42,7 @@ pub fn card_source(c:&Cue,video:&str,lang:&str)->Result<String,String>{
     if video.len()!=11||!video.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_".contains(&b))||!crate::LANGS.contains(&lang){return Err("invalid video or language".into())}
     if c.text.contains(['<','>','\n','\r'])||c.text.chars().any(|x|x.is_ascii_alphabetic()) {return Err("remove markup, Latin text and speaker labels before import".into())}
     let start=c.start_ms/1000;let end=c.end_ms.div_ceil(1000);
-    Ok(format!("[clip.{}.{}]\nkind: video\nyoutube: {video}\nstart: {start}\nend: {end}\n{lang}: {}\n",c.start_ms,c.end_ms,c.text))
+    Ok(format!("[clip.{video}.{}.{}]\nkind: video\nstage: transcription\nyoutube: {video}\nstart: {start}\nend: {end}\n{lang}: {}\n",c.start_ms,c.end_ms,c.text))
 }
 #[cfg(test)]mod tests{
     use super::*;
