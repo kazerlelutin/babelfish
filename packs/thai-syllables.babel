@@ -1,0 +1,203 @@
+@babel 1
+@id pathway.th.syllables
+@title ภาษาไทย · พยัญชนะและสระ
+
+[ko-discover]
+kind: discovery
+stage: discovery
+concept: thai.ko
+context: ก ไก่
+th: ก
+
+[mo-discover]
+kind: discovery
+stage: discovery
+concept: thai.mo
+context: ม ม้า
+th: ม
+
+[aa-discover]
+kind: discovery
+stage: discovery
+concept: thai.aa
+context: สระ า
+th: า
+
+[ii-discover]
+kind: discovery
+stage: discovery
+concept: thai.ii
+context: สระ ี
+th: ี
+
+[ko-practice]
+kind: recognize
+stage: vocabulary
+concept: thai.ko
+context: ก ไก่
+tile: ก
+tile: ถ
+tile: ภ
+tile: ค
+th: ก
+
+[mo-practice]
+kind: recognize
+stage: vocabulary
+concept: thai.mo
+context: ม ม้า
+tile: ม
+tile: น
+tile: ห
+tile: พ
+th: ม
+
+[aa-practice]
+kind: recognize
+stage: vocabulary
+concept: thai.aa
+context: สระ า
+tile: า
+tile: ะ
+tile: อ
+tile: เ
+th: า
+
+[ii-practice]
+kind: recognize
+stage: vocabulary
+concept: thai.ii
+context: สระ ี
+tile: ี
+tile: ิ
+tile: ึ
+tile: ื
+th: ี
+
+[ko-recall]
+kind: dictation
+stage: review
+concept: thai.ko
+context: 🔊
+th: ก
+
+[mo-recall]
+kind: dictation
+stage: review
+concept: thai.mo
+context: 🔊
+th: ม
+
+[aa-recall]
+kind: dictation
+stage: review
+concept: thai.aa
+context: 🔊
+th: า
+
+[ii-recall]
+kind: dictation
+stage: review
+concept: thai.ii
+context: 🔊
+th: ี
+
+[kaa-discover]
+kind: discovery
+stage: discovery
+concept: thai.kaa
+context: ก + า
+th: กา
+
+[maa-discover]
+kind: discovery
+stage: discovery
+concept: thai.maa
+context: ม + า
+th: มา
+
+[kii-discover]
+kind: discovery
+stage: discovery
+concept: thai.kii
+context: ก + ี
+th: กี
+
+[mii-discover]
+kind: discovery
+stage: discovery
+concept: thai.mii
+context: ม + ี
+th: มี
+
+[kaa-practice]
+kind: compose
+stage: vocabulary
+concept: thai.kaa
+context: ก + า
+tile: ก
+tile: า
+tile: ม
+tile: ี
+th: กา
+
+[maa-practice]
+kind: compose
+stage: vocabulary
+concept: thai.maa
+context: ม + า
+tile: ม
+tile: า
+tile: ก
+tile: ี
+th: มา
+
+[kii-practice]
+kind: compose
+stage: vocabulary
+concept: thai.kii
+context: ก + ี
+tile: ก
+tile: ี
+tile: ม
+tile: า
+th: กี
+
+[mii-practice]
+kind: compose
+stage: vocabulary
+concept: thai.mii
+context: ม + ี
+tile: ม
+tile: ี
+tile: ก
+tile: า
+th: มี
+
+[kaa-recall]
+kind: dictation
+stage: review
+concept: thai.kaa
+context: 🔊
+th: กา
+
+[maa-recall]
+kind: dictation
+stage: review
+concept: thai.maa
+context: 🔊
+th: มา
+
+[kii-recall]
+kind: dictation
+stage: review
+concept: thai.kii
+context: 🔊
+th: กี
+
+[mii-recall]
+kind: dictation
+stage: review
+concept: thai.mii
+context: 🔊
+th: มี

@@ -91,8 +91,9 @@ async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
     if let Some(id)=cookie(&h){auth.sessions.remove(&id);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&id)]).map_err(internal)?;}
     Ok(([(header::SET_COOKIE,format!("babel_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}))],Json(json!({"ok":true}))).into_response())
 }
+pub fn shared_svg(name:&str)->Option<&'static str>{match name{"builtin/rice.svg"=>Some(include_str!("../../packs/illustrations/rice.svg")),"builtin/water.svg"=>Some(include_str!("../../packs/illustrations/water.svg")),"builtin/apple.svg"=>Some(include_str!("../../packs/illustrations/apple.svg")),"builtin/egg.svg"=>Some(include_str!("../../packs/illustrations/egg.svg")),"builtin/tea.svg"=>Some(include_str!("../../packs/illustrations/tea.svg")),"builtin/cat.svg"=>Some(include_str!("../../packs/illustrations/cat.svg")),"builtin/dog.svg"=>Some(include_str!("../../packs/illustrations/dog.svg")),"builtin/book.svg"=>Some(include_str!("../../packs/illustrations/book.svg")),"builtin/bus.svg"=>Some(include_str!("../../packs/illustrations/bus.svg")),"builtin/three.svg"=>Some(include_str!("../../packs/illustrations/three.svg")),"builtin/eat-rice.svg"=>Some(include_str!("../../packs/illustrations/eat-rice.svg")),"builtin/drink-water.svg"=>Some(include_str!("../../packs/illustrations/drink-water.svg")),"builtin/noodles.svg"=>Some(include_str!("../../packs/illustrations/noodles.svg")),"builtin/sushi.svg"=>Some(include_str!("../../packs/illustrations/sushi.svg")),_=>None}}
 fn playable(c:&babelfish::Card,lang:&str)->bool{
- c.answers.contains_key(lang)&&c.image.as_ref().map_or(true,|p|std::path::Path::new("/data/packs").join(p).is_file())
+ c.answers.contains_key(lang)&&c.image.as_ref().map_or(true,|p|shared_svg(p).is_some()||std::path::Path::new("/data/packs").join(p).is_file())
 }
 fn mastery(db:&Connection,p:&str,c:&str,l:&str)->Result<(i64,i64),ErrCode>{
  match db.query_row("SELECT level,due FROM mastery WHERE pack=?1 AND card=?2 AND lang=?3",params![p,c,l],|r|Ok((r.get(0)?,r.get(1)?))){Ok(v)=>Ok(v),Err(rusqlite::Error::QueryReturnedNoRows)=>Ok((-1,0)),Err(e)=>Err(internal(e))}
@@ -111,7 +112,7 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  let mut packs=vec![];let mut due_total=0;let t=now() as i64;
  for (i,p) in catalog.iter().enumerate(){let mut progress=serde_json::Map::new();let mut languages=vec![];
- for l in LANGS{let(mut count,mut known,mut due)=(0,0,0);for c in p.cards.iter().filter(|c|playable(c,l)){count+=1;let (level,date)=mastery(&db,&p.id,&c.id,l)?;if level>=3{known+=1}if level>=0&&date<=t{due+=1}}
+ for l in LANGS{let(mut count,mut known,mut due)=(0,0,0);for c in p.cards.iter().filter(|c|playable(c,l)){if c.kind=="discovery"{continue}count+=1;let (level,date)=mastery(&db,&p.id,&c.id,l)?;if level>=3{known+=1}if level>=0&&date<=t{due+=1}}
  if count>0{languages.push(l);progress.insert(l.into(),json!({"count":count,"known":known,"due":due}));due_total+=due;}}
  packs.push(json!({"index":i,"id":p.id,"title":p.title,"languages":languages,"progress":progress}));}
  let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
@@ -129,13 +130,14 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  s.review=None;
  let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
- let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
+ let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(c.kind!="discovery"&&level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
- let i=*i;let studying=v.learn&&*level<1;
+ let i=*i;let introduced=c.concept.as_ref().is_some_and(|id|p.cards[..i].iter().any(|d|d.kind=="discovery"&&d.concept.as_ref()==Some(id)&&playable(d,&v.lang)));
+ let studying=c.kind=="discovery"||(v.learn&&*level<1&&!introduced);
  s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false,studying});
  let mut payload=card_payload(&db,p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())?;
- if studying {payload["study"]=json!({"answers":c.answers.get(&v.lang),"kind":c.kind});}
+ if studying {payload["study"]=json!({"answers":c.answers.get(&v.lang),"kind":c.kind,"only":c.kind=="discovery"});}
  Ok(Json(payload))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
@@ -161,7 +163,7 @@ async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalRev
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  if v.restart||s.review.is_none(){
  let mut due_cards=vec![];let t=now() as i64;
- for p in catalog.iter(){for c in &p.cards{for l in LANGS{if !playable(c,l){continue}let(level,due)=mastery(&db,&p.id,&c.id,l)?;if level>=0&&due<=t{due_cards.push((due,p.id.clone(),c.id.clone(),l.to_owned()))}}}}
+ for p in catalog.iter(){for c in &p.cards{for l in LANGS{if c.kind=="discovery"||!playable(c,l){continue}let(level,due)=mastery(&db,&p.id,&c.id,l)?;if level>=0&&due<=t{due_cards.push((due,p.id.clone(),c.id.clone(),l.to_owned()))}}}}
  due_cards.sort();s.review=Some(ReviewQueue{cards:due_cards.into_iter().map(|(_,p,c,l)|(p,c,l)).collect(),cursor:0});s.exercise=None;
  }else if s.exercise.as_ref().is_some_and(|e|e.done){if let Some(q)=s.review.as_mut(){q.cursor+=1} s.exercise=None;}
  let q=s.review.as_mut().ok_or(StatusCode::CONFLICT)?;
@@ -184,7 +186,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
-    if e.studying {if v.kind!="study_done"{return Err(StatusCode::BAD_REQUEST)}e.studying=false;e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
+    if e.studying {if v.kind!="study_done"{return Err(StatusCode::BAD_REQUEST)}e.studying=false;if c.kind=="discovery"{e.done=true;return Ok(Json(json!({"study_done":true,"discovery_done":true})));}e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
     if v.kind=="study_done"{return Err(StatusCode::BAD_REQUEST)}
     let mut result=json!({});
     match v.kind.as_str(){
@@ -218,6 +220,7 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     let (pack_id,card)={let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let pack=catalog.get(p).ok_or(StatusCode::NOT_FOUND)?;(pack.id.clone(),pack.cards.get(c).cloned().ok_or(StatusCode::NOT_FOUND)?)};
     if card.image.is_none(){let svg=builtin_image(&pack_id,&card.id).ok_or(StatusCode::NOT_FOUND)?;return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let name=card.image.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    if let Some(svg)=shared_svg(name){return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let root=std::fs::canonicalize("/data/packs").map_err(internal)?;
     let path=std::fs::canonicalize(root.join(name)).map_err(|_|StatusCode::NOT_FOUND)?;
     if !path.starts_with(&root){return Err(StatusCode::FORBIDDEN);}
@@ -367,7 +370,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let db=Connection::open("/data/babelfish.sqlite")?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
     db.execute("INSERT OR IGNORE INTO mastery(pack,card,lang,level,due) SELECT pack,card,lang,0,0 FROM attempts GROUP BY pack,card,lang",[])?;
-    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel")),("water.babel",include_str!("../../packs/water.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel")),("water.babel",include_str!("../../packs/water.babel")),("thai-syllables.babel",include_str!("../../packs/thai-syllables.babel")),("chinese-restaurant.babel",include_str!("../../packs/chinese-restaurant.babel")),("japanese-menu.babel",include_str!("../../packs/japanese-menu.babel")),("korean-numbers-context.babel",include_str!("../../packs/korean-numbers-context.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});

@@ -1,0 +1,179 @@
+@babel 1
+@id pathway.ko.numbers.context
+@title 한국어 · 수와 시간
+
+[native-three-discover]
+kind: discovery
+stage: discovery
+concept: number.native.3
+context: 고유어 수 · 3
+ko: 셋
+
+[sino-three-discover]
+kind: discovery
+stage: discovery
+concept: number.sino.3
+context: 한자어 수 · 3
+ko: 삼
+
+[people-discover]
+kind: discovery
+stage: discovery
+concept: count.people.3
+context: 👤👤👤
+ko: 세 명
+
+[cups-discover]
+kind: discovery
+stage: discovery
+concept: count.cups.2
+context: 🍵🍵
+ko: 두 잔
+
+[native-three-practice]
+kind: recognize
+stage: vocabulary
+concept: number.native.3
+context: 고유어 수 · 3
+tile: 셋
+tile: 삼
+tile: 둘
+tile: 넷
+ko: 셋
+
+[sino-three-practice]
+kind: recognize
+stage: vocabulary
+concept: number.sino.3
+context: 한자어 수 · 3
+tile: 삼
+tile: 셋
+tile: 이
+tile: 사
+ko: 삼
+
+[people-practice]
+kind: dictation
+stage: vocabulary
+concept: count.people.3
+context: 👤👤👤
+ko: 세 명
+
+[cups-practice]
+kind: dictation
+stage: vocabulary
+concept: count.cups.2
+context: 🍵🍵
+ko: 두 잔
+
+[native-three-recall]
+kind: production
+stage: review
+concept: number.native.3
+context: 고유어 수 · 3
+ko: 셋
+
+[sino-three-recall]
+kind: production
+stage: review
+concept: number.sino.3
+context: 한자어 수 · 3
+ko: 삼
+
+[people-recall]
+kind: production
+stage: review
+concept: count.people.3
+context: 👤👤👤
+ko: 세 명
+
+[cups-recall]
+kind: production
+stage: review
+concept: count.cups.2
+context: 🍵🍵
+ko: 두 잔
+
+[hour-discover]
+kind: discovery
+stage: discovery
+concept: time.hour.3
+context: 🕒
+ko: 세 시
+
+[minutes-discover]
+kind: discovery
+stage: discovery
+concept: time.minutes.30
+context: 30분
+ko: 삼십 분
+
+[price-discover]
+kind: discovery
+stage: discovery
+concept: price.krw.3000
+context: ₩3000
+ko: 삼천 원
+
+[time-discover]
+kind: discovery
+stage: discovery
+concept: time.3.30
+context: 🕞
+ko: 세 시 삼십 분
+
+[hour-practice]
+kind: dictation
+stage: vocabulary
+concept: time.hour.3
+context: 🕒
+ko: 세 시
+
+[minutes-practice]
+kind: dictation
+stage: vocabulary
+concept: time.minutes.30
+context: 30분
+ko: 삼십 분
+
+[price-practice]
+kind: dictation
+stage: vocabulary
+concept: price.krw.3000
+context: ₩3000
+ko: 삼천 원
+
+[time-practice]
+kind: dictation
+stage: vocabulary
+concept: time.3.30
+context: 🕞
+ko: 세 시 삼십 분
+
+[hour-recall]
+kind: production
+stage: review
+concept: time.hour.3
+context: 🕒
+ko: 세 시
+
+[minutes-recall]
+kind: production
+stage: review
+concept: time.minutes.30
+context: 30분
+ko: 삼십 분
+
+[price-recall]
+kind: production
+stage: review
+concept: price.krw.3000
+context: ₩3000
+ko: 삼천 원
+
+[time-recall]
+kind: production
+stage: review
+concept: time.3.30
+context: 🕞
+ko: 세 시 삼십 분
