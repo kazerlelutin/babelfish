@@ -27,7 +27,7 @@ struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:Str
 struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64>, challenges:HashMap<String,(Instant,u8)>, last_code_attempt:Option<Instant> }
 struct Session { expires:Instant, exercise:Option<Exercise>, review:Option<ReviewQueue> }
 struct ReviewQueue { cards:Vec<(String,String,String)>, cursor:usize }
-struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool }
+struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool, studying:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn cookie(h:&HeaderMap)->Option<String>{h.get_all(header::COOKIE).iter().filter_map(|v|v.to_str().ok()).flat_map(|v|v.split(';')).find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
@@ -121,7 +121,7 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  let today=t/86400;
  Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"activity":timestamps,"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
 }
-#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool }
+#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool,#[serde(default)] learn:bool }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
  if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST)}
@@ -132,8 +132,11 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
- let i=*i;s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
- Ok(Json(card_payload(&db,p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())?))
+ let i=*i;let studying=v.learn&&*level<1;
+ s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false,studying});
+ let mut payload=card_payload(&db,p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())?;
+ if studying {payload["study"]=json!({"answers":c.answers.get(&v.lang),"kind":c.kind});}
+ Ok(Json(payload))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 fn concept_progress(db:&Connection,c:&babelfish::Card,lang:&str)->Result<Option<Value>,ErrCode>{
@@ -166,7 +169,7 @@ async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalRev
  if let Some((pi,p))=catalog.iter().enumerate().find(|(_,p)|&p.id==pid){
  if let Some((ci,c))=p.cards.iter().enumerate().find(|(_,c)|&c.id==cid&&playable(c,lang)){
  let (level,_)=mastery(&db,pid,cid,lang)?;
- if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false});}
+ if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false,studying:false});}
  return Ok(Json(card_payload(&db,p,c,ci,pi,lang,level,q.cursor+1,q.cards.len(),q.cards.len()-q.cursor)?))
  }}
  q.cursor+=1;s.exercise=None;
@@ -181,6 +184,8 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
+    if e.studying {if v.kind!="study_done"{return Err(StatusCode::BAD_REQUEST)}e.studying=false;return Ok(Json(json!({"study_done":true,"score":10})));}
+    if v.kind=="study_done"{return Err(StatusCode::BAD_REQUEST)}
     let mut result=json!({});
     match v.kind.as_str(){
         "model"=>{if c.kind!="trace"{return Err(StatusCode::BAD_REQUEST)} e.score.hint("model",2);},
@@ -227,7 +232,7 @@ async fn prepare_exercise_audio(a:&Shared,h:&HeaderMap)->Api{
         let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
         let c=catalog.get(e.pack).and_then(|p|p.cards.get(e.card)).ok_or(StatusCode::CONFLICT)?;
         let phrase=c.answers.get(&e.lang).and_then(|v|v.first()).ok_or(StatusCode::CONFLICT)?.clone();
-        (e.id.clone(),e.pack,e.card,e.lang.clone(),phrase,if ["production","video"].contains(&c.kind.as_str()){1}else{0})
+        (e.id.clone(),e.pack,e.card,e.lang.clone(),phrase,if !e.studying&&["production","video"].contains(&c.kind.as_str()){1}else{0})
     };
     if generate_audio(&lang,&phrase).await.is_err(){return Ok(Json(json!({"audio_error":true})))}
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
