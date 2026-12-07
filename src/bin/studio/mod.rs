@@ -34,7 +34,7 @@ fn sources()->Result<Vec<(PathBuf,String,Pack)>,ErrCode>{
 }
 pub async fn studio_list(State(a):State<Shared>,h:HeaderMap)->Api{
     authorize(&a,&h)?;
-    Ok(Json(json!({"packs":sources()?.iter().map(|(_,_,p)|json!({"id":p.id,"cards":p.cards.len()})).collect::<Vec<_>>()})))
+    Ok(Json(json!({"packs":sources()?.iter().map(|(_,_,p)|json!({"id":p.id,"title":p.title,"cards":p.cards.len()})).collect::<Vec<_>>()})))
 }
 pub async fn studio_source(State(a):State<Shared>,h:HeaderMap,Path(id):Path<String>)->Api{
     authorize(&a,&h)?;
@@ -54,14 +54,15 @@ fn diagnostics(pack:&Pack)->Vec<String>{
         if let Some(name)=&c.image{
             if !root().join(name).is_file(){warnings.push(format!("{} : image absente ({})",c.id,name));}
         }
-        if c.kind=="video"{warnings.push(format!("{} : vérifier la vidéo, les temps et la transcription.",c.id));}
+        
     }
+    let count=pack.cards.iter().filter(|c|c.kind=="video").count();if count>0{warnings.push(format!("{count} extraits vidéo : vérifier les temps et les transcriptions."));}
     warnings
 }
 pub async fn studio_validate(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Draft>)->Api{
     authorize(&a,&h)?;
     Ok(Json(match inspect(&v.source){
-        Ok(p)=>json!({"valid":true,"id":p.id,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
+        Ok(p)=>json!({"valid":true,"id":p.id,"title":p.title,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
         Err(e)=>json!({"valid":false,"error":e})
     }))
 }
@@ -128,8 +129,7 @@ pub async fn studio_audio(State(a):State<Shared>,h:HeaderMap,Json(v):Json<AudioR
     let phrase={let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
         catalog.iter().find(|p|p.id==v.pack).and_then(|p|p.cards.iter().find(|c|c.id==v.card)).and_then(|c|c.answers.get(&v.lang)).and_then(|a|a.first()).cloned().ok_or(StatusCode::NOT_FOUND)?};
     // One request per audio; browser can show progress and retry failures.
-    generate_audio(&v.lang,&phrase).await?;
-    Ok(Json(json!({"ok":true})))
+    match generate_audio(&v.lang,&phrase).await{Ok(_)=>Ok(Json(json!({"ok":true}))),Err(code)=>Ok(Json(json!({"ok":false,"error":format!("Synthèse audio indisponible ({code}). Vérifier Edge TTS dans les logs serveur.")})))}
 }
 #[cfg(test)]mod tests{
     use super::*;
