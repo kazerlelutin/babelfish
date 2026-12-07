@@ -62,7 +62,7 @@ fn diagnostics(pack:&Pack)->Vec<String>{
 pub async fn studio_validate(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Draft>)->Api{
     authorize(&a,&h)?;
     Ok(Json(match inspect(&v.source){
-        Ok(p)=>json!({"valid":true,"id":p.id,"title":p.title,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
+        Ok(p)=>json!({"valid":true,"id":p.id,"title":p.title,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"image_brief":c.image_brief,"image_missing":c.image.as_ref().is_some_and(|name|!root().join(name).is_file()),"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
         Err(e)=>json!({"valid":false,"error":e})
     }))
 }

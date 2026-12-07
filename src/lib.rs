@@ -8,6 +8,7 @@ pub struct Card {
     pub id: String,
     pub context: String,
     pub image: Option<String>,
+    pub image_brief: Option<String>,
     pub youtube: Option<String>,
     pub start: Option<u32>,
     pub end: Option<u32>,
@@ -51,6 +52,9 @@ pub fn parse(input: &str) -> Result<Pack, String> {
         if key == "context" {
             if !card.context.is_empty() { return Err(err("duplicate context")); }
             card.context = value.into();
+        } else if key == "image_brief" {
+            if card.image_brief.is_some() || value.chars().count()>1000{return Err(err("invalid image brief"));}
+            card.image_brief=Some(value.into());
         } else if key == "image" {
             if card.image.is_some() || !value.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) { return Err(err("invalid image path")); }
             card.image = Some(value.into());
@@ -92,6 +96,7 @@ pub fn parse(input: &str) -> Result<Pack, String> {
         if c.kind=="trace" && (c.strokes.is_empty() || c.answers.values().any(|a|a.len()!=1)){return Err(format!("{}: trace needs a model and one answer",c.id));}
         if c.kind!="trace" && !c.strokes.is_empty(){return Err(format!("{}: strokes require trace",c.id));}
         if ["compose","recognize"].contains(&c.kind.as_str()) {if c.tiles.len()<2 || c.tiles.len()>24{return Err(format!("{}: requires 2–24 tiles",c.id));}let a=c.answers.values().next().unwrap();if !a.iter().any(|v| if c.kind=="recognize" {c.tiles.contains(v)} else {tile_possible(v,&c.tiles)}){return Err(format!("{}: tiles cannot form answer",c.id));}}else if !c.tiles.is_empty(){return Err(format!("{}: tiles require compose or recognize",c.id));}
+        if c.image_brief.is_some() && c.image.is_none(){return Err(format!("{}: image brief requires an expected image path",c.id));}
         if (c.kind == "production" && c.context.is_empty() && c.image.is_none()) || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.is_empty() {
             return Err(format!("{}: requires answers and visual context for production", c.id));
         }
@@ -152,6 +157,7 @@ mod tests {
     #[test] fn video() {let p=parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 2\nend: 5\nja: 水").unwrap();assert_eq!(p.cards[0].end,Some(5));assert!(parse("@babel 1\n@id v\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 5\nend: 2\nja: 水").is_err());}
     #[test] fn writing_cards(){assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かな").is_ok());assert!(parse("@babel 1\n@id a\n[x]\nkind: compose\ntile: か\ntile: な\nja: かか").is_err());assert!(parse("@babel 1\n@id a\n[x]\nkind: trace\nstroke: 100,200 900,200\nzh-TW: 一").is_ok());}
     #[test] fn titled_multilingual_video(){let p=parse("@babel 1\n@id v\n@title Mon parcours\n[a]\nkind: video\nyoutube: abcdefghijk\nstart: 1\nend: 4\nja: 水\nko: 물").unwrap();assert_eq!(p.title.as_deref(),Some("Mon parcours"));assert_eq!(p.cards[0].answers.len(),2);}
+    #[test] fn image_brief(){let p=parse("@babel 1\n@id media\n[a]\nkind: production\nimage: pending/media/a.png\nimage_brief: Un verre d’eau sur fond neutre\nzh-TW: 水").unwrap();assert!(p.cards[0].image_brief.is_some());assert!(parse("@babel 1\n@id media\n[a]\nimage_brief: verre\nzh-TW: 水").is_err());}
     #[test] fn nfc() { assert!(matches("가", &["가".into()])); }
     #[test] fn answers() { assert!(matches(" ご飯。 ", &["ご飯".into()])); assert!(!matches("ごはん", &["ご飯".into()])); }
 }
