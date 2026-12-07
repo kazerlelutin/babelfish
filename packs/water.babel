@@ -1,0 +1,45 @@
+@babel 1
+@id pathway.water
+@title 水 · 水 · 물 · น้ำ
+
+[image]
+kind: production
+concept: food.water
+skill: writing
+context: 💧
+zh-TW: 水
+ja: みず
+ko: 물
+th: น้ำ
+ja: 水
+
+[audio]
+kind: dictation
+concept: food.water
+skill: listening
+context: 💧
+zh-TW: 水
+ja: みず
+ko: 물
+th: น้ำ
+
+[ko-recognition]
+kind: recognize
+concept: food.water
+skill: recognition
+context: 💧
+tile: 물
+tile: 불
+tile: 풀
+tile: 볼
+ko: 물
+
+[ja-writing]
+kind: compose
+concept: food.water
+skill: writing
+tile: み
+tile: ず
+tile: す
+tile: む
+ja: みず
