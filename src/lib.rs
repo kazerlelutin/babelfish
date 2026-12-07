@@ -86,10 +86,10 @@ pub fn parse(input: &str) -> Result<Pack, String> {
     for c in &mut pack.cards {
         if c.kind.is_empty() { c.kind = "production".into(); }
         if c.kind=="video" {if c.youtube.is_none() || c.end.unwrap_or(0)<=c.start.unwrap_or(0) || c.answers.len()!=1 {return Err(format!("{}: video requires ID, valid interval and one language",c.id));}} else if c.youtube.is_some() || c.start.is_some() || c.end.is_some(){return Err(format!("{}: video fields require kind video",c.id));}
-        if ["trace","compose","recognize"].contains(&c.kind) && c.answers.len()!=1{return Err(format!("{}: writing cards must be monolingual",c.id));}
+        if ["trace","compose","recognize"].contains(&c.kind.as_str()) && c.answers.len()!=1{return Err(format!("{}: writing cards must be monolingual",c.id));}
         if c.kind=="trace" && (c.strokes.is_empty() || c.answers.values().any(|a|a.len()!=1)){return Err(format!("{}: trace needs a model and one answer",c.id));}
         if c.kind!="trace" && !c.strokes.is_empty(){return Err(format!("{}: strokes require trace",c.id));}
-        if ["compose","recognize"].contains(&c.kind) {if c.tiles.len()<2 || c.tiles.len()>24{return Err(format!("{}: requires 2–24 tiles",c.id));}let a=c.answers.values().next().unwrap();if !a.iter().any(|v| if c.kind=="recognize" {c.tiles.contains(v)} else {tile_possible(v,&c.tiles)}){return Err(format!("{}: tiles cannot form answer",c.id));}}else if !c.tiles.is_empty(){return Err(format!("{}: tiles require compose or recognize",c.id));}
+        if ["compose","recognize"].contains(&c.kind.as_str()) {if c.tiles.len()<2 || c.tiles.len()>24{return Err(format!("{}: requires 2–24 tiles",c.id));}let a=c.answers.values().next().unwrap();if !a.iter().any(|v| if c.kind=="recognize" {c.tiles.contains(v)} else {tile_possible(v,&c.tiles)}){return Err(format!("{}: tiles cannot form answer",c.id));}}else if !c.tiles.is_empty(){return Err(format!("{}: tiles require compose or recognize",c.id));}
         if (c.kind == "production" && c.context.is_empty() && c.image.is_none()) || c.context.chars().any(|x| x.is_ascii_alphabetic()) || c.answers.is_empty() {
             return Err(format!("{}: requires answers and visual context for production", c.id));
         }
