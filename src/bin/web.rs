@@ -11,6 +11,13 @@ use unicode_segmentation::UnicodeSegmentation;
 use sha2::{Sha256, Digest};
 const SESSION_SECONDS: u64 = 30 * 24 * 3600;
 fn digest(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
+fn required_env(name:&str)->Result<String,Box<dyn std::error::Error>>{
+    match std::env::var(name){
+        Ok(value) if !value.trim().is_empty()=>Ok(value),
+        Ok(_)=>Err(format!("Configuration error: {name} is empty").into()),
+        Err(_)=>Err(format!("Configuration error: {name} is missing or not valid UTF-8").into()),
+    }
+}
 fn credential_epoch(a: &App) -> String { digest(&format!("{}\0{}\0{}", a.user, a.hash, std::env::var("BABEL_TOTP_SECRET").unwrap_or_default())) }
 type ErrCode=StatusCode;
 type Api=Result<Json<Value>,ErrCode>;
@@ -202,8 +209,8 @@ mod enrollment_tests {
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
     if std::env::args().nth(1).as_deref()==Some("qr"){
-        let user=std::env::var("BABEL_USER")?;
-        let secret=std::env::var("BABEL_TOTP_SECRET")?;
+        let user=required_env("BABEL_USER")?;
+        let secret=required_env("BABEL_TOTP_SECRET")?;
         let bytes=Secret::Encoded(secret.clone()).to_bytes()?;
         TOTP::new(Algorithm::SHA1,6,0,30,bytes)?;
         print_enrollment(&user,&secret)?;return Ok(());
@@ -218,8 +225,8 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         print_enrollment(&user,&secret)?;
         println!("BABEL_PASSWORD_HASH={hash}\nBABEL_TOTP_SECRET={secret}");return Ok(());
     }
-    let user=std::env::var("BABEL_USER")?;let hash=std::env::var("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|e|e.to_string())?;
-    let secret=Secret::Encoded(std::env::var("BABEL_TOTP_SECRET")?).to_bytes()?;
+    let user=required_env("BABEL_USER")?;let hash=required_env("BABEL_PASSWORD_HASH")?;PasswordHash::new(&hash).map_err(|_|"Configuration error: BABEL_PASSWORD_HASH is not a valid password hash")?;
+    let secret=Secret::Encoded(required_env("BABEL_TOTP_SECRET")?).to_bytes().map_err(|_|"Configuration error: BABEL_TOTP_SECRET is not valid Base32")?;
     let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
