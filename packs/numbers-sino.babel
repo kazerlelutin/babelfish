@@ -1,0 +1,52 @@
+@babel 1
+@id numbers.ko.sino
+@title 한국어 · 한자어 수
+[n1]
+kind: dictation
+context: 한자어 수 · 1
+ko: 일
+
+[n2]
+kind: dictation
+context: 한자어 수 · 2
+ko: 이
+
+[n3]
+kind: dictation
+context: 한자어 수 · 3
+ko: 삼
+
+[n4]
+kind: dictation
+context: 한자어 수 · 4
+ko: 사
+
+[n5]
+kind: dictation
+context: 한자어 수 · 5
+ko: 오
+
+[n6]
+kind: dictation
+context: 한자어 수 · 6
+ko: 육
+
+[n7]
+kind: dictation
+context: 한자어 수 · 7
+ko: 칠
+
+[n8]
+kind: dictation
+context: 한자어 수 · 8
+ko: 팔
+
+[n9]
+kind: dictation
+context: 한자어 수 · 9
+ko: 구
+
+[n10]
+kind: dictation
+context: 한자어 수 · 10
+ko: 십

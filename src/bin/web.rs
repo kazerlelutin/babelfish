@@ -90,26 +90,49 @@ async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
     if let Some(id)=cookie(&h){auth.sessions.remove(&id);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&id)]).map_err(internal)?;}
     Ok(([(header::SET_COOKIE,format!("babel_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}))],Json(json!({"ok":true}))).into_response())
 }
-async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
-    let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let packs:Vec<_>=catalog.iter().enumerate().map(|(i,p)|json!({"index":i,"id":p.id,"title":p.title,"languages":LANGS.iter().filter(|l|p.cards.iter().any(|c|c.answers.contains_key(**l))).collect::<Vec<_>>()})).collect();
-    let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
-    let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
-    Ok(Json(json!({"packs":packs,"stats":stats})))
+fn playable(c:&babelfish::Card,lang:&str)->bool{
+ c.answers.contains_key(lang)&&c.image.as_ref().map_or(true,|p|std::path::Path::new("/data/packs").join(p).is_file())
 }
-#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize> }
+fn mastery(db:&Connection,p:&str,c:&str,l:&str)->Result<(i64,i64),ErrCode>{
+ match db.query_row("SELECT level,due FROM mastery WHERE pack=?1 AND card=?2 AND lang=?3",params![p,c,l],|r|Ok((r.get(0)?,r.get(1)?))){Ok(v)=>Ok(v),Err(rusqlite::Error::QueryReturnedNoRows)=>Ok((-1,0)),Err(e)=>Err(internal(e))}
+}
+fn schedule(level:i64,due:i64,t:i64,clean:bool,skip:bool)->(i64,i64){
+ if skip||!clean{return ((level-1).max(0),t+600)}
+ if level>=1&&t<due{return (level,due)}
+ let next=(level+1).clamp(1,6);let days=[0,1,3,7,14,30,60][next as usize];(next,t+days*86400)
+}
+fn streak(days:&std::collections::BTreeSet<i64>,today:i64)->i64{
+ let mut d=if days.contains(&today){today}else{today-1};let mut n=0;while days.contains(&d){n+=1;d-=1}n
+}
+async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
+ let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
+ let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let mut packs=vec![];let mut due_total=0;let t=now() as i64;
+ for (i,p) in catalog.iter().enumerate(){let mut progress=serde_json::Map::new();let mut languages=vec![];
+ for l in LANGS{let(mut count,mut known,mut due)=(0,0,0);for c in p.cards.iter().filter(|c|playable(c,l)){count+=1;let (level,date)=mastery(&db,&p.id,&c.id,l)?;if level>=3{known+=1}if level>=0&&date<=t{due+=1}}
+ if count>0{languages.push(l);progress.insert(l.into(),json!({"count":count,"known":known,"due":due}));due_total+=due;}}
+ packs.push(json!({"index":i,"id":p.id,"title":p.title,"languages":languages,"progress":progress}));}
+ let mut q=db.prepare("SELECT lang,count(*),sum(points) FROM attempts GROUP BY lang").map_err(internal)?;
+ let stats=q.query_map([],|r|Ok(json!({"lang":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"xp":r.get::<_,i64>(2)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
+ let mut q=db.prepare("SELECT DISTINCT ts/86400 FROM attempts WHERE points>0 UNION SELECT DISTINCT ts/86400 FROM completed_days").map_err(internal)?;
+ let days=q.query_map([],|r|r.get::<_,i64>(0)).map_err(internal)?.collect::<Result<std::collections::BTreeSet<_>,_>>().map_err(internal)?;
+ let today=t/86400;
+ Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
+}
+#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
-    let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
-    if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST);}
-    let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
-    let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
-    if let Some((i,c))=p.cards.iter().enumerate().skip(offset).find(|(_,c)|c.answers.contains_key(&v.lang)){
-        s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
-        Ok(Json(json!({"position":p.cards[..=i].iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"length":p.cards.iter().filter(|c|c.answers.contains_key(&v.lang)).count(),"card":i,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.kind=="production"&&(c.image.is_some() || builtin_image(&p.id,&c.id).is_some()){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
-    }else{s.exercise=None;Ok(Json(json!({"end":true})))}
+ let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
+ if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST)}
+ let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
+ let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
+ if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
+ let i=*i;s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false});
+ Ok(Json(json!({"position":pos+1,"length":eligible.len(),"remaining":eligible.iter().filter(|x|x.0>=offset).count(),"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=v.lang.as_str()).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None}})))
+ }else{s.exercise=None;Ok(Json(json!({"end":true})))}
 }
 #[derive(Deserialize)]struct Action{kind:String,value:Option<String>}
 async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
@@ -117,7 +140,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
     let e=s.exercise.as_mut().filter(|e|!e.done).ok_or(StatusCode::CONFLICT)?;
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=&p.cards[e.card];let answers=&c.answers[&e.lang];
+    let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
     let mut result=json!({});
     match v.kind.as_str(){
@@ -131,8 +154,13 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
             if v.kind!="skip"&&!correct{e.score.mistakes=e.score.mistakes.saturating_add(1);result["text"]=json!("×");}
             else {
                 let points=if v.kind=="skip"{0}else{e.score.points()};
-                a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("INSERT INTO attempts(ts,pack,card,lang,points,assistance,mistakes) VALUES(?,?,?,?,?,?,?)",params![now() as i64,p.id,c.id,e.lang,points,e.score.spent,e.score.mistakes]).map_err(internal)?;
-                e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points});
+                let mut db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let tx=db.transaction().map_err(internal)?;let t=now() as i64;
+                let (level,due)=mastery(&tx,&p.id,&c.id,&e.lang)?;
+                let (level,due)=schedule(level,due,t,e.score.spent==0&&e.score.mistakes==0,v.kind=="skip");
+                tx.execute("INSERT INTO attempts(ts,pack,card,lang,points,assistance,mistakes) VALUES(?,?,?,?,?,?,?)",params![t,p.id,c.id,e.lang,points,e.score.spent,e.score.mistakes]).map_err(internal)?;
+                tx.execute("INSERT INTO mastery(pack,card,lang,level,due) VALUES(?,?,?,?,?) ON CONFLICT(pack,card,lang) DO UPDATE SET level=excluded.level,due=excluded.due",params![p.id,c.id,e.lang,level,due]).map_err(internal)?;
+                if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}tx.commit().map_err(internal)?;
+                e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points,"mastery":level,"due":due});
             }
         },
         _=>return Err(StatusCode::BAD_REQUEST)
@@ -214,7 +242,7 @@ mod trace_tests{
     #[test]fn ordered_geometry(){let m=vec![vec![(100,500),(900,500)]];assert!(trace_matches(&m,&m));assert!(!trace_matches(&[vec![(900,500),(100,500)]],&m));assert!(!trace_matches(&[vec![(100,500),(100,500)]],&m));}
 }
 fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
-    if pack!="starter.food"{return None;}
+    if pack!="starter.food"&&pack!="pathway.restaurant"{return None;}
     Some(match card {
         "rice"=>include_str!("../../packs/illustrations/rice.svg"),
         "water"=>include_str!("../../packs/illustrations/water.svg"),
@@ -290,11 +318,14 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
-    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
-    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
+    db.execute("INSERT OR IGNORE INTO mastery(pack,card,lang,level,due) SELECT pack,card,lang,0,0 FROM attempts GROUP BY pack,card,lang",[])?;
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
     let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
+
+#[cfg(test)] mod review_tests {use super::*;#[test] fn spaced(){assert_eq!(schedule(-1,0,0,true,false),(1,86400));assert_eq!(schedule(1,86400,10,true,false),(1,86400));assert_eq!(schedule(1,86400,86400,true,false),(2,345600));assert_eq!(schedule(3,0,10,false,false),(2,610));}#[test] fn series(){assert_eq!(streak(&[4,5,6].into_iter().collect(),7),3);assert_eq!(streak(&[4,5,6].into_iter().collect(),8),0);}}
