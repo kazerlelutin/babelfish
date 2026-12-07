@@ -283,6 +283,7 @@ mod trace_tests{
     #[test]fn ordered_geometry(){let m=vec![vec![(100,500),(900,500)]];assert!(trace_matches(&m,&m));assert!(!trace_matches(&[vec![(900,500),(100,500)]],&m));assert!(!trace_matches(&[vec![(100,500),(100,500)]],&m));}
 }
 fn builtin_image(pack:&str, card:&str)->Option<&'static str>{
+    if pack=="pathway.water"&&["image","audio"].contains(&card){return Some(include_str!("../../packs/illustrations/water.svg"));}
     if pack!="starter.food"&&pack!="pathway.restaurant"{return None;}
     Some(match card {
         "rice"=>include_str!("../../packs/illustrations/rice.svg"),
@@ -361,7 +362,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let db=Connection::open("/data/babelfish.sqlite")?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
     db.execute("INSERT OR IGNORE INTO mastery(pack,card,lang,level,due) SELECT pack,card,lang,0,0 FROM attempts GROUP BY pack,card,lang",[])?;
-    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
+    let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel")),("water.babel",include_str!("../../packs/water.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
