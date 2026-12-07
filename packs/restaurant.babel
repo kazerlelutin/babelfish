@@ -1,0 +1,63 @@
+@babel 1
+@id pathway.restaurant
+@title 餐廳 · 食堂 · 식당 · ร้านอาหาร
+[water]
+kind: production
+stage: vocabulary
+context: 💧
+zh-TW: 水
+ja: 水
+ja: みず
+ko: 물
+th: น้ำ
+[rice]
+kind: production
+stage: vocabulary
+context: 🍚
+zh-TW: 白飯
+zh-TW: 米飯
+ja: ご飯
+ja: ごはん
+ko: 밥
+th: ข้าว
+[tea]
+kind: production
+stage: vocabulary
+context: 🍵
+zh-TW: 茶
+ja: お茶
+ja: おちゃ
+ko: 차
+th: ชา
+[water-order]
+kind: dictation
+stage: transcription
+context: 💧
+zh-TW: 我要一杯水
+ja: お水をください
+ko: 물 주세요
+th: ขอน้ำหน่อย
+[rice-order]
+kind: dictation
+stage: transcription
+context: 🍚
+zh-TW: 我要一碗飯
+ja: ご飯をください
+ko: 밥 주세요
+th: ขอข้าวหน่อย
+[tea-order]
+kind: dictation
+stage: transcription
+context: 🍵
+zh-TW: 我要一杯茶
+ja: お茶をください
+ko: 차 주세요
+th: ขอชาหน่อย
+[bill]
+kind: dictation
+stage: transcription
+context: 🧾
+zh-TW: 買單
+ja: お会計をお願いします
+ko: 계산해 주세요
+th: คิดเงินด้วย
