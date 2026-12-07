@@ -91,8 +91,9 @@ async fn logout(State(a):State<Shared>,h:HeaderMap)->Result<Response,ErrCode>{
     if let Some(id)=cookie(&h){auth.sessions.remove(&id);a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.execute("DELETE FROM sessions WHERE token=?1",[digest(&id)]).map_err(internal)?;}
     Ok(([(header::SET_COOKIE,format!("babel_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",if a.secure{"; Secure"}else{""}))],Json(json!({"ok":true}))).into_response())
 }
+pub fn shared_svg(name:&str)->Option<&'static str>{match name{"builtin/rice.svg"=>Some(include_str!("../../packs/illustrations/rice.svg")),"builtin/water.svg"=>Some(include_str!("../../packs/illustrations/water.svg")),"builtin/apple.svg"=>Some(include_str!("../../packs/illustrations/apple.svg")),"builtin/egg.svg"=>Some(include_str!("../../packs/illustrations/egg.svg")),"builtin/tea.svg"=>Some(include_str!("../../packs/illustrations/tea.svg")),"builtin/cat.svg"=>Some(include_str!("../../packs/illustrations/cat.svg")),"builtin/dog.svg"=>Some(include_str!("../../packs/illustrations/dog.svg")),"builtin/book.svg"=>Some(include_str!("../../packs/illustrations/book.svg")),"builtin/bus.svg"=>Some(include_str!("../../packs/illustrations/bus.svg")),"builtin/three.svg"=>Some(include_str!("../../packs/illustrations/three.svg")),"builtin/eat-rice.svg"=>Some(include_str!("../../packs/illustrations/eat-rice.svg")),"builtin/drink-water.svg"=>Some(include_str!("../../packs/illustrations/drink-water.svg")),"builtin/noodles.svg"=>Some(include_str!("../../packs/illustrations/noodles.svg")),"builtin/sushi.svg"=>Some(include_str!("../../packs/illustrations/sushi.svg")),_=>None}}
 fn playable(c:&babelfish::Card,lang:&str)->bool{
- c.answers.contains_key(lang)&&c.image.as_ref().map_or(true,|p|std::path::Path::new("/data/packs").join(p).is_file())
+ c.answers.contains_key(lang)&&c.image.as_ref().map_or(true,|p|shared_svg(p).is_some()||std::path::Path::new("/data/packs").join(p).is_file())
 }
 fn mastery(db:&Connection,p:&str,c:&str,l:&str)->Result<(i64,i64),ErrCode>{
  match db.query_row("SELECT level,due FROM mastery WHERE pack=?1 AND card=?2 AND lang=?3",params![p,c,l],|r|Ok((r.get(0)?,r.get(1)?))){Ok(v)=>Ok(v),Err(rusqlite::Error::QueryReturnedNoRows)=>Ok((-1,0)),Err(e)=>Err(internal(e))}
@@ -219,6 +220,7 @@ async fn image(State(a):State<Shared>,h:HeaderMap,Path((p,c)):Path<(usize,usize)
     let (pack_id,card)={let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let pack=catalog.get(p).ok_or(StatusCode::NOT_FOUND)?;(pack.id.clone(),pack.cards.get(c).cloned().ok_or(StatusCode::NOT_FOUND)?)};
     if card.image.is_none(){let svg=builtin_image(&pack_id,&card.id).ok_or(StatusCode::NOT_FOUND)?;return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let name=card.image.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    if let Some(svg)=shared_svg(name){return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, max-age=86400")],svg).into_response());}
     let root=std::fs::canonicalize("/data/packs").map_err(internal)?;
     let path=std::fs::canonicalize(root.join(name)).map_err(|_|StatusCode::NOT_FOUND)?;
     if !path.starts_with(&root){return Err(StatusCode::FORBIDDEN);}
