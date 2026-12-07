@@ -29,14 +29,14 @@ struct Session { expires:Instant, exercise:Option<Exercise> }
 struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
-fn cookie(h:&HeaderMap)->Option<String>{h.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
+fn cookie(h:&HeaderMap)->Option<String>{h.get_all(header::COOKIE).iter().filter_map(|v|v.to_str().ok()).flat_map(|v|v.split(';')).find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
 fn session<'a>(a: &App, auth:&'a mut Auth,h:&HeaderMap)->Result<&'a mut Session,ErrCode>{
-    let id=cookie(h).ok_or(StatusCode::UNAUTHORIZED)?;
+    let id=cookie(h).ok_or_else(||{eprintln!("Session rejected: cookie absent");StatusCode::UNAUTHORIZED})?;
     auth.sessions.retain(|_,s|s.expires>Instant::now());
-    if id.len()!=64 || !id.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(StatusCode::UNAUTHORIZED);}
+    if id.len()!=64 || !id.bytes().all(|b|b.is_ascii_hexdigit()) {eprintln!("Session rejected: invalid cookie format");return Err(StatusCode::UNAUTHORIZED);}
     let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let expiry=db.query_row("SELECT expires FROM sessions WHERE token=?1 AND epoch=?2 AND expires>?3",params![digest(&id),credential_epoch(a),now() as i64],|r|r.get::<_,i64>(0));
-    let expiry=match expiry {Ok(v)=>v as u64,Err(rusqlite::Error::QueryReturnedNoRows)=>{auth.sessions.remove(&id);return Err(StatusCode::UNAUTHORIZED)},Err(e)=>return Err(internal(e))};
+    let expiry=match expiry {Ok(v)=>v as u64,Err(rusqlite::Error::QueryReturnedNoRows)=>{let stored=db.query_row("SELECT expires,epoch FROM sessions WHERE token=?1",[digest(&id)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)));match stored{Ok((expires,epoch))=>{if expires<=now() as i64{eprintln!("Session rejected: expired")}else if epoch!=credential_epoch(a){eprintln!("Session rejected: credentials changed")}else{eprintln!("Session rejected: inconsistent session state")}},Err(rusqlite::Error::QueryReturnedNoRows)=>eprintln!("Session rejected: token absent from database"),Err(e)=>return Err(internal(e))};auth.sessions.remove(&id);return Err(StatusCode::UNAUTHORIZED)},Err(e)=>return Err(internal(e))};
     Ok(auth.sessions.entry(id).or_insert_with(||Session{expires:Instant::now()+Duration::from_secs(expiry.saturating_sub(now())),exercise:None}))
 }
 fn internal<E:std::fmt::Display>(e:E)->ErrCode{eprintln!("{e}");StatusCode::INTERNAL_SERVER_ERROR}
