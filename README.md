@@ -41,3 +41,7 @@ Voir [déploiement CapRover](docs/deployment.md). Serveur Rust Axum, SQLite, com
 - V0.8 : PWA, préchargement et pratique hors ligne.
 
 Le mode Apprentissage présente les variantes acceptées et permet d'écouter le mot avant de passer à l'exercice. La découverte seule n'attribue ni XP ni maîtrise ; la restitution utilise les règles habituelles. La première restitution guidée reste un exercice de consolidation, non une preuve de maîtrise durable. Les révisions espacées restent nécessaires.
+
+### Clavier virtuel V0.7.5
+
+Claviers facultatifs thaï (Kedmanee), coréen (composition hangul) et japonais (kana). Préférence locale, changement de langue automatique, respect de la sélection et des IME natifs. Le chinois traditionnel conserve l'IME du système ; une composition zhuyin avec dictionnaire de candidats et un véritable moteur kana-kanji restent à ajouter. Aucun clavier ne dépend de la réponse attendue.
