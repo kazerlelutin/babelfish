@@ -52,7 +52,7 @@ fn diagnostics(pack:&Pack)->Vec<String>{
     let mut warnings=Vec::new();
     for c in &pack.cards{
         if let Some(name)=&c.image{
-            if !root().join(name).is_file(){warnings.push(format!("{} : image absente ({})",c.id,name));}
+            if shared_svg(name).is_none()&&!root().join(name).is_file(){warnings.push(format!("{} : image absente ({})",c.id,name));}
         }
         
     }
@@ -62,7 +62,7 @@ fn diagnostics(pack:&Pack)->Vec<String>{
 pub async fn studio_validate(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Draft>)->Api{
     authorize(&a,&h)?;
     Ok(Json(match inspect(&v.source){
-        Ok(p)=>json!({"valid":true,"id":p.id,"title":p.title,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"concept":c.concept,"skill":c.skill,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"image_brief":c.image_brief,"image_missing":c.image.as_ref().is_some_and(|name|!root().join(name).is_file()),"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
+        Ok(p)=>json!({"valid":true,"id":p.id,"title":p.title,"warnings":diagnostics(&p),"cards":p.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind,"stage":c.stage,"concept":c.concept,"skill":c.skill,"tiles":c.tiles,"strokes":c.strokes,"context":c.context,"image":c.image,"image_brief":c.image_brief,"image_missing":c.image.as_ref().is_some_and(|name|shared_svg(name).is_none()&&!root().join(name).is_file()),"youtube":c.youtube,"start":c.start,"end":c.end,"answers":c.answers})).collect::<Vec<_>>()}),
         Err(e)=>json!({"valid":false,"error":e})
     }))
 }
@@ -101,6 +101,7 @@ pub async fn studio_save(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Draft>)
 #[derive(Deserialize)]pub struct PreviewQuery{path:String}
 pub async fn studio_preview(State(a):State<Shared>,h:HeaderMap,axum::extract::Query(q):axum::extract::Query<PreviewQuery>)->Result<Response,ErrCode>{
     authorize(&a,&h)?;
+    if let Some(svg)=shared_svg(&q.path){return Ok(([(header::CONTENT_TYPE,"image/svg+xml"),(header::CACHE_CONTROL,"private, no-store")],svg).into_response());}
     let base=std::fs::canonicalize(root()).map_err(internal)?;
     let path=std::fs::canonicalize(base.join(q.path)).map_err(|_|StatusCode::NOT_FOUND)?;
     if !path.starts_with(&base){return Err(StatusCode::FORBIDDEN)}
@@ -155,6 +156,7 @@ pub async fn studio_media_catalog(State(a):State<Shared>,h:HeaderMap)->Api{
  authorize(&a,&h)?;
  let packs=sources()?;let mut assets=std::collections::BTreeMap::<String,Value>::new();
  let dir=root().join("assets");if dir.exists(){for e in std::fs::read_dir(dir).map_err(internal)?{let e=e.map_err(internal)?;let path=format!("assets/{}",e.file_name().to_string_lossy());if asset_path(&path)&&e.file_type().map_err(internal)?.is_file(){assets.insert(path.clone(),json!({"path":path,"description":"","concept":"","tags":"","author":"","source":"","license":"","uses":[]}));}}}
+ for (name,description,concept) in [("builtin/rice.svg","rice","food.rice"),("builtin/water.svg","water","food.water"),("builtin/apple.svg","apple","food.apple"),("builtin/egg.svg","egg","food.egg"),("builtin/tea.svg","tea","food.tea"),("builtin/cat.svg","cat",""),("builtin/dog.svg","dog",""),("builtin/book.svg","book",""),("builtin/bus.svg","bus",""),("builtin/three.svg","three",""),("builtin/eat-rice.svg","eat-rice",""),("builtin/drink-water.svg","drink-water",""),("builtin/noodles.svg","noodles","food.noodles"),("builtin/sushi.svg","sushi","food.sushi")] {assets.insert(name.into(),json!({"path":name,"description":description,"concept":concept,"tags":"illustration","author":"Babelfish","source":"packs/illustrations","license":if ["builtin/noodles.svg","builtin/sushi.svg"].contains(&name){"CC0-1.0"}else{""},"uses":[]}));}
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  let mut q=db.prepare("SELECT path,description,concept,tags,author,source,license FROM media_metadata").map_err(internal)?;
  let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,json!({"path":r.get::<_,String>(0)?,"description":r.get::<_,String>(1)?,"concept":r.get::<_,String>(2)?,"tags":r.get::<_,String>(3)?,"author":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,"license":r.get::<_,String>(6)?,"uses":[]})))).map_err(internal)?;
@@ -169,7 +171,7 @@ pub async fn studio_media_catalog(State(a):State<Shared>,h:HeaderMap)->Api{
 }
 pub async fn studio_media_metadata(State(a):State<Shared>,h:HeaderMap,Json(v):Json<MediaMetadata>)->Api{
  authorize(&a,&h)?;
- if !asset_path(&v.path)||!root().join(&v.path).is_file(){return Err(StatusCode::NOT_FOUND)}
+ if shared_svg(&v.path).is_none()&&(!asset_path(&v.path)||!root().join(&v.path).is_file()){return Err(StatusCode::NOT_FOUND)}
  if [&v.description,&v.concept,&v.tags,&v.author,&v.source,&v.license].iter().any(|s|s.chars().count()>1000){return Err(StatusCode::BAD_REQUEST)}
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  db.execute("INSERT INTO media_metadata(path,description,concept,tags,author,source,license) VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET description=excluded.description,concept=excluded.concept,tags=excluded.tags,author=excluded.author,source=excluded.source,license=excluded.license",params![v.path,v.description,v.concept,v.tags,v.author,v.source,v.license]).map_err(internal)?;
