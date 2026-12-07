@@ -12,6 +12,7 @@ pub struct Card {
     pub start: Option<u32>,
     pub end: Option<u32>,
     pub kind: String,
+    pub stage: Option<String>,
     pub answers: BTreeMap<String, Vec<String>>,
 }
 #[derive(Debug, Clone)]
@@ -56,6 +57,9 @@ pub fn parse(input: &str) -> Result<Pack, String> {
             let time=value.parse::<u32>().map_err(|_|err("invalid video seconds"))?;
             let slot=if key=="start"{&mut card.start}else{&mut card.end};
             if slot.replace(time).is_some(){return Err(err("duplicate timestamp"));}
+        } else if key == "stage" {
+            if card.stage.is_some() || !["discovery","vocabulary","comprehension","transcription","production","review"].contains(&value){return Err(err("invalid pathway stage"));}
+            card.stage=Some(value.into());
         } else if key == "kind" {
             if !card.kind.is_empty() || !["production", "dictation", "script", "video"].contains(&value) { return Err(err("invalid kind")); }
             card.kind = value.into();
