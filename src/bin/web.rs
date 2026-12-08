@@ -382,5 +382,5 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
 #[cfg(test)] mod review_tests {use super::*;#[test] fn spaced(){assert_eq!(schedule(-1,0,0,true,false),(1,86400));assert_eq!(schedule(1,86400,10,true,false),(1,86400));assert_eq!(schedule(1,86400,86400,true,false),(2,345600));assert_eq!(schedule(3,0,10,false,false),(2,610));}#[test] fn series(){assert_eq!(streak(&[4,5,6].into_iter().collect(),7),3);assert_eq!(streak(&[4,5,6].into_iter().collect(),8),0);}}
 
 #[cfg(test)]
-#[path = "learning_tests.rs"]
+#[path = "tests/learning.rs"]
 mod learning_tests;
