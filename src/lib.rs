@@ -165,6 +165,7 @@ mod tests {
     use super::*;
     #[test] fn concept_metadata(){let p=parse("@babel 1\n@id test\n[a]\nkind: dictation\nconcept: food.water\nko: 물\n[b]\nkind: script\nconcept: food.water\nskill: writing\nko: 물").unwrap();assert_eq!(p.cards[0].concept.as_deref(),Some("food.water"));assert_eq!(p.cards[0].learning_skill(),"listening");assert_eq!(p.cards[1].learning_skill(),"writing");assert!(parse("@babel 1\n@id test\n[a]\nkind: script\nskill: invalid\nko: 물").is_err());}
     #[test] fn pedagogical_paths(){for src in [include_str!("../packs/thai-syllables.babel"),include_str!("../packs/chinese-restaurant.babel"),include_str!("../packs/japanese-menu.babel"),include_str!("../packs/korean-numbers-context.babel")]{let p=parse(src).unwrap();assert_eq!(p.cards.len(),24);assert_eq!(p.cards.iter().filter(|c|c.kind=="discovery").count(),8);}}
+    #[test] fn number_time_paths(){for (src,lang) in [(include_str!("../packs/thai-numbers.babel"),"th"),(include_str!("../packs/chinese-numbers.babel"),"zh-TW"),(include_str!("../packs/japanese-numbers.babel"),"ja"),(include_str!("../packs/korean-counting.babel"),"ko")]{let p=parse(src).unwrap();assert_eq!(p.cards.len(),48);assert_eq!(p.cards.iter().filter(|c|c.kind=="discovery").count(),16);assert!(p.cards.iter().all(|c|c.answers.len()==1&&c.answers.contains_key(lang)));}}
     #[test] fn starter() {
         let p = parse(include_str!("../packs/starter.babel")).unwrap();
         assert!(p.cards.len() >= 12);
