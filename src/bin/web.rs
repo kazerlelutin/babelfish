@@ -9,7 +9,7 @@ use totp_rs::{TOTP,Algorithm,Secret};
 use rusqlite::{Connection,params};
 use unicode_segmentation::UnicodeSegmentation;
 use sha2::{Sha256, Digest};
-const DB_SCHEMA: &str = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);";
+const DB_SCHEMA: &str = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL); CREATE TABLE IF NOT EXISTS learning_sessions(pack TEXT,lang TEXT,queue TEXT NOT NULL,cursor INTEGER NOT NULL,PRIMARY KEY(pack,lang));";
 const SESSION_SECONDS: u64 = 30 * 24 * 3600;
 fn digest(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
 fn required_env(name:&str)->Result<String,Box<dyn std::error::Error>>{
@@ -28,7 +28,7 @@ struct App { db:Mutex<Connection>, packs:Mutex<Vec<Pack>>, user:String, hash:Str
 struct Auth { sessions:HashMap<String,Session>, last_attempt:Option<Instant>, last_step:Option<u64>, challenges:HashMap<String,(Instant,u8)>, last_code_attempt:Option<Instant> }
 struct Session { expires:Instant, exercise:Option<Exercise>, review:Option<ReviewQueue> }
 struct ReviewQueue { cards:Vec<(String,String,String)>, cursor:usize }
-struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool, studying:bool }
+struct Exercise { id:String, audio_ready:bool, pack:usize, card:usize, lang:String, score:Score, done:bool, studying:bool, adaptive:bool }
 fn token()->String {let mut bytes=[0u8;32];OsRng.fill_bytes(&mut bytes);hex::encode(bytes)}
 fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn cookie(h:&HeaderMap)->Option<String>{h.get_all(header::COOKIE).iter().filter_map(|v|v.to_str().ok()).flat_map(|v|v.split(';')).find_map(|s|s.trim().strip_prefix("babel_session=").map(str::to_owned))}
@@ -123,7 +123,7 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  let today=t/86400;
  Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"activity":timestamps,"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
 }
-#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool,#[serde(default)] learn:bool }
+#[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool,#[serde(default)] learn:bool, #[serde(default)] adaptive:bool }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
  if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST)}
@@ -131,16 +131,76 @@ async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  s.review=None;
  let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ if v.adaptive&&v.learn&&!v.review{return adaptive_start(s,&db,p,v.pack,&v.lang);}
  let mut eligible=vec![];for (i,c) in p.cards.iter().enumerate().filter(|(_,c)|playable(c,&v.lang)){let (level,due)=mastery(&db,&p.id,&c.id,&v.lang)?;if !v.review||(c.kind!="discovery"&&level>=0&&due<=now() as i64){eligible.push((i,c,level));}}
  let offset=match v.after{Some(i)=>i.checked_add(1).ok_or(StatusCode::BAD_REQUEST)?,None=>0};
  if let Some((pos,(i,c,level)))=eligible.iter().enumerate().find(|(_,x)|x.0>=offset){
  let i=*i;let introduced=c.concept.as_ref().is_some_and(|id|p.cards[..i].iter().any(|d|d.kind=="discovery"&&d.concept.as_ref()==Some(id)&&playable(d,&v.lang)));
  let studying=c.kind=="discovery"||(v.learn&&*level<1&&!introduced);
- s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false,studying});
+ s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:v.pack,card:i,lang:v.lang.clone(),score:Score::default(),done:false,studying,adaptive:false});
  let mut payload=card_payload(&db,p,c,i,v.pack,&v.lang,*level,pos+1,eligible.len(),eligible.iter().filter(|x|x.0>=offset).count())?;
  if studying {payload["study"]=json!({"answers":c.answers.get(&v.lang),"kind":c.kind,"only":c.kind=="discovery"});}
  Ok(Json(payload))
  }else{s.exercise=None;Ok(Json(json!({"end":true})))}
+}
+
+const NEW_CONCEPT_LIMIT:usize=4;
+const SESSION_CARD_LIMIT:usize=12;
+fn learning_key(c:&babelfish::Card)->String{c.concept.clone().unwrap_or_else(||format!("card:{}",c.id))}
+fn learning_queue(db:&Connection,p:&Pack,lang:&str,t:i64)->Result<Vec<String>,ErrCode>{
+ let mut new=std::collections::BTreeSet::new();let mut queue=vec![];
+ let mut eligible=vec![];
+ for c in p.cards.iter().filter(|c|playable(c,lang)){
+   let (level,due)=mastery(db,&p.id,&c.id,lang)?;
+   eligible.push((c,level,due));
+ }
+ // Select new notions in authored order, but do not relearn concepts whose
+ // scored cards are all already attempted. A discovery belongs to its concept.
+ for (c,level,_) in &eligible{
+   if c.kind=="discovery"||*level>=0{continue}
+   let key=learning_key(c);
+   if new.len()<NEW_CONCEPT_LIMIT{new.insert(key);}
+ }
+ // Preserve the author’s discovery -> practice -> recall ordering.
+ for (c,level,_) in &eligible{
+   if new.contains(&learning_key(c))&&(c.kind=="discovery"||*level<0){queue.push(c.id.clone());}
+ }
+ // Use spare slots for weak/due cards, never for standalone discovery cards.
+ let mut due:Vec<_>=eligible.iter().filter(|(c,level,date)|c.kind!="discovery"&&*level>=0&&*date<=t&&!queue.contains(&c.id)).collect();
+ due.sort_by_key(|(_,level,date)|(*level,*date));
+ for (c,_,_) in due{if queue.len()>=SESSION_CARD_LIMIT{break}queue.push(c.id.clone());}
+ Ok(queue)
+}
+fn adaptive_start(s:&mut Session,db:&Connection,p:&Pack,pi:usize,lang:&str)->Api{
+ let saved=db.query_row("SELECT queue,cursor FROM learning_sessions WHERE pack=?1 AND lang=?2",params![p.id,lang],|r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?)));
+ let (queue,mut cursor):(Vec<String>,usize)=match saved{
+  Ok((raw,cursor))=>(serde_json::from_str(&raw).map_err(internal)?,cursor),
+  Err(rusqlite::Error::QueryReturnedNoRows)=>{
+   let q=learning_queue(db,p,lang,now() as i64)?;
+   db.execute("INSERT INTO learning_sessions VALUES(?1,?2,?3,0)",params![p.id,lang,serde_json::to_string(&q).map_err(internal)?]).map_err(internal)?;(q,0)
+  },Err(e)=>return Err(internal(e))
+ };
+ while let Some(id)=queue.get(cursor){
+  if let Some((i,c))=p.cards.iter().enumerate().find(|(_,c)|&c.id==id&&playable(c,lang)){
+   let (level,_)=mastery(db,&p.id,&c.id,lang)?;
+   let introduced=c.concept.as_ref().is_some_and(|key|queue[..cursor].iter().any(|id|p.cards.iter().any(|d|&d.id==id&&d.kind=="discovery"&&d.concept.as_ref()==Some(key))));
+   let studying=c.kind=="discovery"||(level<1&&!introduced);
+   s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:i,lang:lang.into(),score:Score::default(),done:false,studying,adaptive:true});
+   let mut payload=card_payload(db,p,c,i,pi,lang,level,cursor+1,queue.len(),queue.len()-cursor)?;
+   if studying{payload["study"]=json!({"answers":c.answers.get(lang),"kind":c.kind,"only":c.kind=="discovery"});}
+   payload["adaptive"]=json!(true);return Ok(Json(payload))
+  }
+  cursor+=1;db.execute("UPDATE learning_sessions SET cursor=?3 WHERE pack=?1 AND lang=?2",params![p.id,lang,cursor]).map_err(internal)?;
+ }
+ db.execute("DELETE FROM learning_sessions WHERE pack=?1 AND lang=?2",params![p.id,lang]).map_err(internal)?;
+ s.exercise=None;Ok(Json(json!({"end":true,"adaptive":true})))
+}
+fn advance_learning(db:&Connection,p:&Pack,c:&babelfish::Card,lang:&str,retry:bool)->Result<(),ErrCode>{
+ let (raw,cursor):(String,usize)=db.query_row("SELECT queue,cursor FROM learning_sessions WHERE pack=?1 AND lang=?2",params![p.id,lang],|r|Ok((r.get(0)?,r.get(1)?))).map_err(internal)?;
+ let mut queue:Vec<String>=serde_json::from_str(&raw).map_err(internal)?;
+ if queue.get(cursor)!=Some(&c.id){return Err(StatusCode::CONFLICT)}
+ if retry&&queue.iter().filter(|id|*id==&c.id).count()==1&&queue.len().saturating_sub(cursor+1)>=2{queue.push(c.id.clone());}
+ db.execute("UPDATE learning_sessions SET cursor=cursor+1,queue=?3 WHERE pack=?1 AND lang=?2",params![p.id,lang,serde_json::to_string(&queue).map_err(internal)?]).map_err(internal)?;Ok(())
 }
 fn concept_progress(db:&Connection,c:&babelfish::Card,lang:&str)->Result<Option<Value>,ErrCode>{
  let Some(id)=c.concept.as_ref() else{return Ok(None)};
@@ -172,7 +232,7 @@ async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalRev
  if let Some((pi,p))=catalog.iter().enumerate().find(|(_,p)|&p.id==pid){
  if let Some((ci,c))=p.cards.iter().enumerate().find(|(_,c)|&c.id==cid&&playable(c,lang)){
  let (level,_)=mastery(&db,pid,cid,lang)?;
- if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false,studying:false});}
+ if s.exercise.as_ref().map_or(true,|e|e.pack!=pi||e.card!=ci||e.lang!=*lang){s.exercise=Some(Exercise{id:token(),audio_ready:false,pack:pi,card:ci,lang:lang.clone(),score:Score::default(),done:false,studying:false,adaptive:false});}
  return Ok(Json(card_payload(&db,p,c,ci,pi,lang,level,q.cursor+1,q.cards.len(),q.cards.len()-q.cursor)?))
  }}
  q.cursor+=1;s.exercise=None;
@@ -187,7 +247,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
-    if e.studying {if v.kind!="study_done"{return Ok(Json(json!({"study_required":true,"score":e.score.points(),"study":{"answers":answers,"kind":c.kind,"only":c.kind=="discovery"}})))}e.studying=false;if c.kind=="discovery"{e.done=true;return Ok(Json(json!({"study_done":true,"discovery_done":true})));}e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
+    if e.studying {if v.kind!="study_done"{return Ok(Json(json!({"study_required":true,"score":e.score.points(),"study":{"answers":answers,"kind":c.kind,"only":c.kind=="discovery"}})))}if c.kind=="discovery"{if e.adaptive{let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;advance_learning(&db,p,c,&e.lang,false)?;}e.studying=false;e.done=true;return Ok(Json(json!({"study_done":true,"discovery_done":true})));}e.studying=false;e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
     if v.kind=="study_done"{return Err(StatusCode::BAD_REQUEST)}
     let mut result=json!({});
     match v.kind.as_str(){
@@ -208,7 +268,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
                 tx.execute("INSERT INTO mastery(pack,card,lang,level,due) VALUES(?,?,?,?,?) ON CONFLICT(pack,card,lang) DO UPDATE SET level=excluded.level,due=excluded.due",params![p.id,c.id,e.lang,level,due]).map_err(internal)?;
                 if let Some(id)=c.concept.as_ref(){let skill=c.learning_skill();let (old,due)=concept_level(&tx,id,&e.lang,skill)?;let (next,due)=schedule(old,due,t,e.score.spent==0&&e.score.mistakes==0,v.kind=="skip");tx.execute("INSERT INTO concept_mastery(concept,lang,skill,level,due) VALUES(?,?,?,?,?) ON CONFLICT(concept,lang,skill) DO UPDATE SET level=excluded.level,due=excluded.due",params![id,e.lang,skill,next,due]).map_err(internal)?;}
                 let concept=concept_progress(&tx,c,&e.lang)?;
-                if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}tx.commit().map_err(internal)?;
+                if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}if e.adaptive{advance_learning(&tx,p,c,&e.lang,v.kind=="skip"||e.score.spent>0||e.score.mistakes>0)?;}tx.commit().map_err(internal)?;
                 e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points,"mastery":level,"due":due,"concept_progress":concept});
             }
         },

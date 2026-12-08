@@ -12,7 +12,7 @@ fn fixture() -> (Shared, HeaderMap) {
     (a, headers)
 }
 async fn begin(a: &Shared,h: &HeaderMap,after: Option<usize>, learn:bool, review:bool)->Value {
-    start(State(a.clone()),h.clone(),Json(Start{pack:0,lang:"ko".into(),after,learn,review})).await.unwrap().0
+    start(State(a.clone()),h.clone(),Json(Start{pack:0,lang:"ko".into(),after,learn,review,adaptive:false})).await.unwrap().0
 }
 async fn act(a:&Shared,h:&HeaderMap,kind:&str,value:Option<&str>)->Api {
     action(State(a.clone()),h.clone(),Json(Action{kind:kind.into(),value:value.map(str::to_owned)})).await
@@ -73,4 +73,32 @@ async fn mixed_review_excludes_discovery_and_advances_only_after_completion() {
     assert_eq!(v["lang"],"zh-TW");assert_eq!(v["card"],2);
     act(&a,&h,"answer",Some("茶")).await.unwrap();
     assert_eq!(global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0["end"],true);
+}
+
+#[tokio::test]
+async fn adaptive_resume_after_server_session_loss(){
+ let(a,h)=fixture();
+ let begin=||Start{pack:0,lang:"ko".into(),after:None,learn:true,review:false,adaptive:true};
+ let v=start(State(a.clone()),h.clone(),Json(begin())).await.unwrap().0;
+ assert_eq!(v["card"],0);
+ act(&a,&h,"study_done",None).await.unwrap();
+ a.auth.lock().unwrap().sessions.clear();
+ let v=start(State(a.clone()),h.clone(),Json(begin())).await.unwrap().0;
+ assert_eq!(v["card"],1);
+ assert!(v["study"].is_null());
+ act(&a,&h,"answer",Some("물")).await.unwrap();
+ let v=start(State(a.clone()),h.clone(),Json(begin())).await.unwrap().0;
+ assert_eq!(v["card"],2);
+ assert_eq!(v["study"]["only"],false);
+ act(&a,&h,"study_done",None).await.unwrap();
+ act(&a,&h,"answer",Some("차")).await.unwrap();
+ assert_eq!(start(State(a.clone()),h.clone(),Json(begin())).await.unwrap().0["end"],true);
+ assert_eq!(count(&a,"learning_sessions"),0);
+}
+#[test]
+fn adaptive_limits_new_concepts(){
+ let (a,_)=fixture();let mut src="@babel 1\n@id limit\n".to_owned();
+ for i in 0..8{src+=&format!("[c{i}]\nkind: production\ncontext: 💧\nko: 물\n");}
+ let p=babelfish::parse(&src).unwrap();let db=a.db.lock().unwrap();
+ assert_eq!(learning_queue(&db,&p,"ko",0).unwrap().len(),4);
 }
