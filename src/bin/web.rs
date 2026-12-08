@@ -195,11 +195,12 @@ fn adaptive_start(s:&mut Session,db:&Connection,p:&Pack,pi:usize,lang:&str)->Api
  db.execute("DELETE FROM learning_sessions WHERE pack=?1 AND lang=?2",params![p.id,lang]).map_err(internal)?;
  s.exercise=None;Ok(Json(json!({"end":true,"adaptive":true})))
 }
-fn advance_learning(db:&Connection,p:&Pack,c:&babelfish::Card,lang:&str)->Result<(),ErrCode>{
+fn advance_learning(db:&Connection,p:&Pack,c:&babelfish::Card,lang:&str,retry:bool)->Result<(),ErrCode>{
  let (raw,cursor):(String,usize)=db.query_row("SELECT queue,cursor FROM learning_sessions WHERE pack=?1 AND lang=?2",params![p.id,lang],|r|Ok((r.get(0)?,r.get(1)?))).map_err(internal)?;
- let queue:Vec<String>=serde_json::from_str(&raw).map_err(internal)?;
+ let mut queue:Vec<String>=serde_json::from_str(&raw).map_err(internal)?;
  if queue.get(cursor)!=Some(&c.id){return Err(StatusCode::CONFLICT)}
- db.execute("UPDATE learning_sessions SET cursor=cursor+1 WHERE pack=?1 AND lang=?2",params![p.id,lang]).map_err(internal)?;Ok(())
+ if retry&&queue.iter().filter(|id|*id==&c.id).count()==1&&queue.len().saturating_sub(cursor+1)>=2{queue.push(c.id.clone());}
+ db.execute("UPDATE learning_sessions SET cursor=cursor+1,queue=?3 WHERE pack=?1 AND lang=?2",params![p.id,lang,serde_json::to_string(&queue).map_err(internal)?]).map_err(internal)?;Ok(())
 }
 fn concept_progress(db:&Connection,c:&babelfish::Card,lang:&str)->Result<Option<Value>,ErrCode>{
  let Some(id)=c.concept.as_ref() else{return Ok(None)};
@@ -246,7 +247,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
     let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let p=catalog.get(e.pack).ok_or(StatusCode::CONFLICT)?;let c=p.cards.get(e.card).ok_or(StatusCode::CONFLICT)?;let answers=c.answers.get(&e.lang).ok_or(StatusCode::CONFLICT)?;
     let value=v.value.as_deref().unwrap_or("");
-    if e.studying {if v.kind!="study_done"{return Ok(Json(json!({"study_required":true,"score":e.score.points(),"study":{"answers":answers,"kind":c.kind,"only":c.kind=="discovery"}})))}e.studying=false;if c.kind=="discovery"{if e.adaptive{let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;advance_learning(&db,p,c,&e.lang)?;}e.done=true;return Ok(Json(json!({"study_done":true,"discovery_done":true})));}e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
+    if e.studying {if v.kind!="study_done"{return Ok(Json(json!({"study_required":true,"score":e.score.points(),"study":{"answers":answers,"kind":c.kind,"only":c.kind=="discovery"}})))}if c.kind=="discovery"{if e.adaptive{let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;advance_learning(&db,p,c,&e.lang,false)?;}e.studying=false;e.done=true;return Ok(Json(json!({"study_done":true,"discovery_done":true})));}e.studying=false;e.score=Score::default();e.audio_ready=false;return Ok(Json(json!({"study_done":true,"score":10})));}
     if v.kind=="study_done"{return Err(StatusCode::BAD_REQUEST)}
     let mut result=json!({});
     match v.kind.as_str(){
@@ -267,7 +268,7 @@ async fn action(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Action>)->Api{
                 tx.execute("INSERT INTO mastery(pack,card,lang,level,due) VALUES(?,?,?,?,?) ON CONFLICT(pack,card,lang) DO UPDATE SET level=excluded.level,due=excluded.due",params![p.id,c.id,e.lang,level,due]).map_err(internal)?;
                 if let Some(id)=c.concept.as_ref(){let skill=c.learning_skill();let (old,due)=concept_level(&tx,id,&e.lang,skill)?;let (next,due)=schedule(old,due,t,e.score.spent==0&&e.score.mistakes==0,v.kind=="skip");tx.execute("INSERT INTO concept_mastery(concept,lang,skill,level,due) VALUES(?,?,?,?,?) ON CONFLICT(concept,lang,skill) DO UPDATE SET level=excluded.level,due=excluded.due",params![id,e.lang,skill,next,due]).map_err(internal)?;}
                 let concept=concept_progress(&tx,c,&e.lang)?;
-                if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}if e.adaptive{advance_learning(&tx,p,c,&e.lang)?;}tx.commit().map_err(internal)?;
+                if v.kind!="skip"{tx.execute("INSERT INTO completed_days(ts) VALUES(?)",[t]).map_err(internal)?;}if e.adaptive{advance_learning(&tx,p,c,&e.lang,v.kind=="skip"||e.score.spent>0||e.score.mistakes>0)?;}tx.commit().map_err(internal)?;
                 e.done=true;result=json!({"done":true,"text":answers[0],"awarded":points,"mastery":level,"due":due,"concept_progress":concept});
             }
         },
