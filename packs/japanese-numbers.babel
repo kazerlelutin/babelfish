@@ -1,0 +1,380 @@
+@babel 1
+@id pathway.ja.numbers
+@title 日本語 · 数字と時間と値段
+
+[one-discover]
+kind: discovery
+stage: discovery
+concept: number.1
+context: 1
+ja: いち
+ja: 一
+
+[two-discover]
+kind: discovery
+stage: discovery
+concept: number.2
+context: 2
+ja: に
+ja: 二
+
+[three-discover]
+kind: discovery
+stage: discovery
+concept: number.3
+context: 3
+ja: さん
+ja: 三
+
+[four-discover]
+kind: discovery
+stage: discovery
+concept: number.4
+context: 4
+ja: よん
+ja: し
+ja: 四
+
+[one-listen]
+kind: dictation
+stage: vocabulary
+concept: number.1
+context: 🔊
+ja: いち
+
+[two-listen]
+kind: dictation
+stage: vocabulary
+concept: number.2
+context: 🔊
+ja: に
+
+[three-listen]
+kind: dictation
+stage: vocabulary
+concept: number.3
+context: 🔊
+ja: さん
+
+[four-listen]
+kind: dictation
+stage: vocabulary
+concept: number.4
+context: 🔊
+ja: よん
+ja: し
+
+[one-recall]
+kind: production
+stage: review
+concept: number.1
+context: 1
+ja: いち
+ja: 一
+
+[two-recall]
+kind: production
+stage: review
+concept: number.2
+context: 2
+ja: に
+ja: 二
+
+[three-recall]
+kind: production
+stage: review
+concept: number.3
+context: 3
+ja: さん
+ja: 三
+
+[four-recall]
+kind: production
+stage: review
+concept: number.4
+context: 4
+ja: よん
+ja: し
+ja: 四
+
+[five-discover]
+kind: discovery
+stage: discovery
+concept: number.5
+context: 5
+ja: ご
+ja: 五
+
+[six-discover]
+kind: discovery
+stage: discovery
+concept: number.6
+context: 6
+ja: ろく
+ja: 六
+
+[seven-discover]
+kind: discovery
+stage: discovery
+concept: number.7
+context: 7
+ja: なな
+ja: しち
+ja: 七
+
+[eight-discover]
+kind: discovery
+stage: discovery
+concept: number.8
+context: 8
+ja: はち
+ja: 八
+
+[five-listen]
+kind: dictation
+stage: vocabulary
+concept: number.5
+context: 🔊
+ja: ご
+
+[six-listen]
+kind: dictation
+stage: vocabulary
+concept: number.6
+context: 🔊
+ja: ろく
+
+[seven-listen]
+kind: dictation
+stage: vocabulary
+concept: number.7
+context: 🔊
+ja: なな
+ja: しち
+
+[eight-listen]
+kind: dictation
+stage: vocabulary
+concept: number.8
+context: 🔊
+ja: はち
+
+[five-recall]
+kind: production
+stage: review
+concept: number.5
+context: 5
+ja: ご
+ja: 五
+
+[six-recall]
+kind: production
+stage: review
+concept: number.6
+context: 6
+ja: ろく
+ja: 六
+
+[seven-recall]
+kind: production
+stage: review
+concept: number.7
+context: 7
+ja: なな
+ja: しち
+ja: 七
+
+[eight-recall]
+kind: production
+stage: review
+concept: number.8
+context: 8
+ja: はち
+ja: 八
+
+[nine-discover]
+kind: discovery
+stage: discovery
+concept: number.9
+context: 9
+ja: きゅう
+ja: く
+ja: 九
+
+[ten-discover]
+kind: discovery
+stage: discovery
+concept: number.10
+context: 10
+ja: じゅう
+ja: 十
+
+[eleven-discover]
+kind: discovery
+stage: discovery
+concept: number.11
+context: 11
+ja: じゅういち
+ja: 十一
+
+[twenty-discover]
+kind: discovery
+stage: discovery
+concept: number.20
+context: 20
+ja: にじゅう
+ja: 二十
+
+[nine-listen]
+kind: dictation
+stage: vocabulary
+concept: number.9
+context: 🔊
+ja: きゅう
+ja: く
+
+[ten-listen]
+kind: dictation
+stage: vocabulary
+concept: number.10
+context: 🔊
+ja: じゅう
+
+[eleven-listen]
+kind: dictation
+stage: vocabulary
+concept: number.11
+context: 🔊
+ja: じゅういち
+
+[twenty-listen]
+kind: dictation
+stage: vocabulary
+concept: number.20
+context: 🔊
+ja: にじゅう
+
+[nine-recall]
+kind: production
+stage: review
+concept: number.9
+context: 9
+ja: きゅう
+ja: く
+ja: 九
+
+[ten-recall]
+kind: production
+stage: review
+concept: number.10
+context: 10
+ja: じゅう
+ja: 十
+
+[eleven-recall]
+kind: production
+stage: review
+concept: number.11
+context: 11
+ja: じゅういち
+ja: 十一
+
+[twenty-recall]
+kind: production
+stage: review
+concept: number.20
+context: 20
+ja: にじゅう
+ja: 二十
+
+[hour4-discover]
+kind: discovery
+stage: discovery
+concept: ja.hour4
+context: 🕓
+ja: よじ
+ja: 四時
+
+[hour7-discover]
+kind: discovery
+stage: discovery
+concept: ja.hour7
+context: 🕖
+ja: しちじ
+ja: 七時
+
+[half9-discover]
+kind: discovery
+stage: discovery
+concept: ja.half9
+context: 🕤
+ja: くじはん
+ja: 九時半
+
+[price300-discover]
+kind: discovery
+stage: discovery
+concept: ja.price300
+context: ¥300
+ja: さんびゃくえん
+ja: 三百円
+
+[hour4-listen]
+kind: dictation
+stage: vocabulary
+concept: ja.hour4
+context: 🔊
+ja: よじ
+
+[hour7-listen]
+kind: dictation
+stage: vocabulary
+concept: ja.hour7
+context: 🔊
+ja: しちじ
+
+[half9-listen]
+kind: dictation
+stage: vocabulary
+concept: ja.half9
+context: 🔊
+ja: くじはん
+
+[price300-listen]
+kind: dictation
+stage: vocabulary
+concept: ja.price300
+context: 🔊
+ja: さんびゃくえん
+
+[hour4-recall]
+kind: production
+stage: review
+concept: ja.hour4
+context: 🕓
+ja: よじ
+ja: 四時
+
+[hour7-recall]
+kind: production
+stage: review
+concept: ja.hour7
+context: 🕖
+ja: しちじ
+ja: 七時
+
+[half9-recall]
+kind: production
+stage: review
+concept: ja.half9
+context: 🕤
+ja: くじはん
+ja: 九時半
+
+[price300-recall]
+kind: production
+stage: review
+concept: ja.price300
+context: ¥300
+ja: さんびゃくえん
+ja: 三百円
