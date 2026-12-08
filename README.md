@@ -45,3 +45,7 @@ Le mode Apprentissage présente les variantes acceptées et permet d'écouter le
 ### Clavier virtuel V0.7.5
 
 Claviers facultatifs thaï (Kedmanee), coréen (composition hangul) et japonais (kana). Préférence locale, changement de langue automatique, respect de la sélection et des IME natifs. Le chinois traditionnel conserve l'IME du système ; une composition zhuyin avec dictionnaire de candidats et un véritable moteur kana-kanji restent à ajouter. Aucun clavier ne dépend de la réponse attendue.
+
+### V0.7.8 — Sessions adaptatives
+
+Le mode Apprendre sélectionne au maximum quatre notions comportant des cartes inédites, conserve leur ordre éditorial et complète avec les cartes faibles arrivées à échéance. La cible de douze cartes n'est pas une limite stricte pour les groupes de nouvelles notions. Une carte difficile peut être ajoutée une fois en fin de session si deux cartes intermédiaires restent disponibles. La file et le curseur sont persistés par pack et langue dans SQLite ; la carte en cours peut être recommencée après interruption. Les autres modes restent inchangés. La progression et les XP de chaque réponse validée sont enregistrés atomiquement avec l'avance du curseur.
