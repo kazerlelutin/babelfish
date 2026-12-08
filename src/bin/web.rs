@@ -9,6 +9,7 @@ use totp_rs::{TOTP,Algorithm,Secret};
 use rusqlite::{Connection,params};
 use unicode_segmentation::UnicodeSegmentation;
 use sha2::{Sha256, Digest};
+const DB_SCHEMA: &str = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);";
 const SESSION_SECONDS: u64 = 30 * 24 * 3600;
 fn digest(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
 fn required_env(name:&str)->Result<String,Box<dyn std::error::Error>>{
@@ -368,7 +369,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let totp=TOTP::new(Algorithm::SHA1,6,0,30,secret)?;
     std::fs::create_dir_all("/data/packs")?;std::fs::create_dir_all("/data/audio")?;
     let db=Connection::open("/data/babelfish.sqlite")?;
-    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL);")?;
+    db.execute_batch(DB_SCHEMA)?;
     db.execute("INSERT OR IGNORE INTO mastery(pack,card,lang,level,due) SELECT pack,card,lang,0,0 FROM attempts GROUP BY pack,card,lang",[])?;
     let mut packs=vec![];for (name,src) in [("starter.babel",include_str!("../../packs/starter.babel")),("writing.babel",include_str!("../../packs/writing.babel")),("glyphs.babel",include_str!("../../packs/glyphs.babel")),("numbers-native.babel",include_str!("../../packs/numbers-native.babel")),("numbers-sino.babel",include_str!("../../packs/numbers-sino.babel")),("restaurant.babel",include_str!("../../packs/restaurant.babel")),("water.babel",include_str!("../../packs/water.babel")),("thai-syllables.babel",include_str!("../../packs/thai-syllables.babel")),("chinese-restaurant.babel",include_str!("../../packs/chinese-restaurant.babel")),("japanese-menu.babel",include_str!("../../packs/japanese-menu.babel")),("korean-numbers-context.babel",include_str!("../../packs/korean-numbers-context.babel"))]{let p=std::path::Path::new("/data/packs").join(name);if !p.exists(){std::fs::write(p,src)?;}}
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
@@ -379,3 +380,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
 }
 
 #[cfg(test)] mod review_tests {use super::*;#[test] fn spaced(){assert_eq!(schedule(-1,0,0,true,false),(1,86400));assert_eq!(schedule(1,86400,10,true,false),(1,86400));assert_eq!(schedule(1,86400,86400,true,false),(2,345600));assert_eq!(schedule(3,0,10,false,false),(2,610));}#[test] fn series(){assert_eq!(streak(&[4,5,6].into_iter().collect(),7),3);assert_eq!(streak(&[4,5,6].into_iter().collect(),8),0);}}
+
+#[cfg(test)]
+#[path = "learning_tests.rs"]
+mod learning_tests;
