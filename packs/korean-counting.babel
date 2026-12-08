@@ -1,0 +1,342 @@
+@babel 1
+@id pathway.ko.counting
+@title 한국어 · 개수와 시각
+
+[native1-discover]
+kind: discovery
+stage: discovery
+concept: number.native.1
+context: 고유어 수 · 1
+ko: 하나
+
+[native2-discover]
+kind: discovery
+stage: discovery
+concept: number.native.2
+context: 고유어 수 · 2
+ko: 둘
+
+[native4-discover]
+kind: discovery
+stage: discovery
+concept: number.native.4
+context: 고유어 수 · 4
+ko: 넷
+
+[native5-discover]
+kind: discovery
+stage: discovery
+concept: number.native.5
+context: 고유어 수 · 5
+ko: 다섯
+
+[native1-listen]
+kind: dictation
+stage: vocabulary
+concept: number.native.1
+context: 🔊
+ko: 하나
+
+[native2-listen]
+kind: dictation
+stage: vocabulary
+concept: number.native.2
+context: 🔊
+ko: 둘
+
+[native4-listen]
+kind: dictation
+stage: vocabulary
+concept: number.native.4
+context: 🔊
+ko: 넷
+
+[native5-listen]
+kind: dictation
+stage: vocabulary
+concept: number.native.5
+context: 🔊
+ko: 다섯
+
+[native1-recall]
+kind: production
+stage: review
+concept: number.native.1
+context: 고유어 수 · 1
+ko: 하나
+
+[native2-recall]
+kind: production
+stage: review
+concept: number.native.2
+context: 고유어 수 · 2
+ko: 둘
+
+[native4-recall]
+kind: production
+stage: review
+concept: number.native.4
+context: 고유어 수 · 4
+ko: 넷
+
+[native5-recall]
+kind: production
+stage: review
+concept: number.native.5
+context: 고유어 수 · 5
+ko: 다섯
+
+[person1-discover]
+kind: discovery
+stage: discovery
+concept: ko.person1
+context: 👤 × 1
+ko: 한 명
+
+[person2-discover]
+kind: discovery
+stage: discovery
+concept: ko.person2
+context: 👤 × 2
+ko: 두 명
+
+[person4-discover]
+kind: discovery
+stage: discovery
+concept: ko.person4
+context: 👤 × 4
+ko: 네 명
+
+[cup3-discover]
+kind: discovery
+stage: discovery
+concept: ko.cup3
+context: 🍵 × 3
+ko: 세 잔
+
+[person1-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.person1
+context: 🔊
+ko: 한 명
+
+[person2-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.person2
+context: 🔊
+ko: 두 명
+
+[person4-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.person4
+context: 🔊
+ko: 네 명
+
+[cup3-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.cup3
+context: 🔊
+ko: 세 잔
+
+[person1-recall]
+kind: production
+stage: review
+concept: ko.person1
+context: 👤 × 1
+ko: 한 명
+
+[person2-recall]
+kind: production
+stage: review
+concept: ko.person2
+context: 👤 × 2
+ko: 두 명
+
+[person4-recall]
+kind: production
+stage: review
+concept: ko.person4
+context: 👤 × 4
+ko: 네 명
+
+[cup3-recall]
+kind: production
+stage: review
+concept: ko.cup3
+context: 🍵 × 3
+ko: 세 잔
+
+[sino1-discover]
+kind: discovery
+stage: discovery
+concept: number.sino.1
+context: 한자어 수 · 1
+ko: 일
+
+[sino2-discover]
+kind: discovery
+stage: discovery
+concept: number.sino.2
+context: 한자어 수 · 2
+ko: 이
+
+[sino4-discover]
+kind: discovery
+stage: discovery
+concept: number.sino.4
+context: 한자어 수 · 4
+ko: 사
+
+[sino5-discover]
+kind: discovery
+stage: discovery
+concept: number.sino.5
+context: 한자어 수 · 5
+ko: 오
+
+[sino1-listen]
+kind: dictation
+stage: vocabulary
+concept: number.sino.1
+context: 🔊
+ko: 일
+
+[sino2-listen]
+kind: dictation
+stage: vocabulary
+concept: number.sino.2
+context: 🔊
+ko: 이
+
+[sino4-listen]
+kind: dictation
+stage: vocabulary
+concept: number.sino.4
+context: 🔊
+ko: 사
+
+[sino5-listen]
+kind: dictation
+stage: vocabulary
+concept: number.sino.5
+context: 🔊
+ko: 오
+
+[sino1-recall]
+kind: production
+stage: review
+concept: number.sino.1
+context: 한자어 수 · 1
+ko: 일
+
+[sino2-recall]
+kind: production
+stage: review
+concept: number.sino.2
+context: 한자어 수 · 2
+ko: 이
+
+[sino4-recall]
+kind: production
+stage: review
+concept: number.sino.4
+context: 한자어 수 · 4
+ko: 사
+
+[sino5-recall]
+kind: production
+stage: review
+concept: number.sino.5
+context: 한자어 수 · 5
+ko: 오
+
+[time1-discover]
+kind: discovery
+stage: discovery
+concept: ko.time1
+context: 🕐
+ko: 한 시
+
+[time2-discover]
+kind: discovery
+stage: discovery
+concept: ko.time2
+context: 🕑
+ko: 두 시
+
+[time4-discover]
+kind: discovery
+stage: discovery
+concept: ko.time4
+context: 🕓
+ko: 네 시
+
+[time430-discover]
+kind: discovery
+stage: discovery
+concept: ko.time430
+context: 🕟
+ko: 네 시 삼십 분
+ko: 네 시 반
+
+[time1-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.time1
+context: 🔊
+ko: 한 시
+
+[time2-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.time2
+context: 🔊
+ko: 두 시
+
+[time4-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.time4
+context: 🔊
+ko: 네 시
+
+[time430-listen]
+kind: dictation
+stage: vocabulary
+concept: ko.time430
+context: 🔊
+ko: 네 시 삼십 분
+ko: 네 시 반
+
+[time1-recall]
+kind: production
+stage: review
+concept: ko.time1
+context: 🕐
+ko: 한 시
+
+[time2-recall]
+kind: production
+stage: review
+concept: ko.time2
+context: 🕑
+ko: 두 시
+
+[time4-recall]
+kind: production
+stage: review
+concept: ko.time4
+context: 🕓
+ko: 네 시
+
+[time430-recall]
+kind: production
+stage: review
+concept: ko.time430
+context: 🕟
+ko: 네 시 삼십 분
+ko: 네 시 반
