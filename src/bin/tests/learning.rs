@@ -1,0 +1,76 @@
+use super::*;
+
+fn fixture() -> (Shared, HeaderMap) {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(DB_SCHEMA).unwrap();
+    let pack = babelfish::parse("@babel 1\n@id regression\n[discover]\nkind: discovery\nconcept: food.water\ncontext: 💧\nko: 물\n[recall]\nkind: production\nconcept: food.water\ncontext: 💧\nko: 물\nzh-TW: 水\n[tea]\nkind: production\ncontext: 🍵\nko: 차\nzh-TW: 茶\n").unwrap();
+    let a = Arc::new(App { db: Mutex::new(db), packs: Mutex::new(vec![pack]), user: "test".into(), hash: "test".into(), totp: TOTP::new(Algorithm::SHA1,6,0,30,vec![42;20]).unwrap(), auth: Mutex::new(Auth::default()), secure: false });
+    let id = token();
+    a.db.lock().unwrap().execute("INSERT INTO sessions VALUES(?1,?2,?3)", params![digest(&id), (now()+3600) as i64, credential_epoch(&a)]).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, format!("babel_session={id}").parse().unwrap());
+    (a, headers)
+}
+async fn begin(a: &Shared,h: &HeaderMap,after: Option<usize>, learn:bool, review:bool)->Value {
+    start(State(a.clone()),h.clone(),Json(Start{pack:0,lang:"ko".into(),after,learn,review})).await.unwrap().0
+}
+async fn act(a:&Shared,h:&HeaderMap,kind:&str,value:Option<&str>)->Api {
+    action(State(a.clone()),h.clone(),Json(Action{kind:kind.into(),value:value.map(str::to_owned)})).await
+}
+fn count(a:&Shared,table:&str)->i64 {
+    a.db.lock().unwrap().query_row(&format!("SELECT COUNT(*) FROM {table}"),[],|r|r.get(0)).unwrap()
+}
+#[tokio::test]
+async fn discovery_then_recall() {
+    let (a,h)=fixture();
+    let v=begin(&a,&h,None,true,false).await;
+    assert_eq!(v["study"]["only"],true);
+    let v=act(&a,&h,"hint",Some("zh-TW")).await.unwrap().0;
+    assert_eq!(v["study_required"],true);
+    let v=act(&a,&h,"study_done",None).await.unwrap().0;
+    assert_eq!(v["discovery_done"],true);
+    assert_eq!(count(&a,"attempts"),0);
+    assert_eq!(count(&a,"mastery"),0);
+    assert_eq!(count(&a,"completed_days"),0);
+    let v=begin(&a,&h,Some(0),true,false).await;
+    assert_eq!(v["card"],1);
+    assert!(v["study"].is_null());
+    let v=act(&a,&h,"answer",Some("물")).await.unwrap().0;
+    assert_eq!(v["awarded"],10);
+    assert_eq!(v["mastery"],1);
+    assert_eq!(count(&a,"attempts"),1);
+    assert_eq!(count(&a,"concept_mastery"),1);
+    assert_eq!(act(&a,&h,"answer",Some("물")).await.unwrap_err(),StatusCode::CONFLICT);
+}
+#[tokio::test]
+async fn guided_card_recovers_from_premature_action() {
+    let (a,h)=fixture();
+    let v=begin(&a,&h,Some(1),true,false).await;
+    assert_eq!(v["study"]["only"],false);
+    assert_eq!(act(&a,&h,"answer",Some("차")).await.unwrap().0["study_required"],true);
+    assert_eq!(count(&a,"attempts"),0);
+    assert_eq!(act(&a,&h,"study_done",None).await.unwrap().0["score"],10);
+    assert_eq!(act(&a,&h,"answer",Some(" ")).await.unwrap_err(),StatusCode::BAD_REQUEST);
+    assert_eq!(act(&a,&h,"hint",Some("zh-TW")).await.unwrap().0["score"],7);
+    assert_eq!(act(&a,&h,"hint",Some("zh-TW")).await.unwrap().0["score"],7);
+    assert_eq!(act(&a,&h,"answer",Some("차")).await.unwrap().0["awarded"],7);
+    assert_eq!(count(&a,"attempts"),1);
+}
+#[tokio::test]
+async fn mixed_review_excludes_discovery_and_advances_only_after_completion() {
+    let (a,h)=fixture();
+    {let db=a.db.lock().unwrap();for (card,lang,due) in [("discover","ko",0),("recall","ko",1),("tea","zh-TW",2)] {
+        db.execute("INSERT INTO mastery VALUES('regression',?1,?2,0,?3)",params![card,lang,due]).unwrap();
+    }}
+    let v=begin(&a,&h,None,false,true).await;
+    assert_eq!(v["card"],1);
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:true})).await.unwrap().0;
+    assert_eq!(v["lang"],"ko");assert_eq!(v["card"],1);assert_eq!(v["length"],2);
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0;
+    assert_eq!(v["card"],1);
+    act(&a,&h,"answer",Some("물")).await.unwrap();
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0;
+    assert_eq!(v["lang"],"zh-TW");assert_eq!(v["card"],2);
+    act(&a,&h,"answer",Some("茶")).await.unwrap();
+    assert_eq!(global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0["end"],true);
+}
