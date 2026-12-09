@@ -139,10 +139,37 @@ pub async fn studio_audio(State(a):State<Shared>,h:HeaderMap,Json(v):Json<AudioR
 }
 
 #[derive(Deserialize)]pub struct SubtitleRequest{source:String,video:String,lang:String}
+// Convert the complete cleaned subtitle batch in a single OpenCC invocation.
+// Newlines delimit cues; OpenCC preserves them. No network or shell is involved.
+async fn taiwanese_subtitles(lines:&[String])->Result<Vec<String>,String>{
+    use tokio::io::AsyncWriteExt;
+    if lines.is_empty(){return Ok(vec![])}
+    let input=lines.join("\n")+"\n";
+    let mut child=tokio::process::Command::new("opencc").args(["-c","s2twp.json"])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).spawn()
+        .map_err(|e|format!("OpenCC indisponible : {e}"))?;
+    let mut stdin=child.stdin.take().ok_or("OpenCC stdin unavailable")?;
+    let output=tokio::time::timeout(std::time::Duration::from_secs(10),async move{
+        let write=async move{stdin.write_all(input.as_bytes()).await?;stdin.shutdown().await};
+        let (sent,output)=tokio::join!(write,child.wait_with_output());
+        sent?;output
+    }).await.map_err(|_|"Délai de conversion OpenCC dépassé")?.map_err(|e|format!("OpenCC : {e}"))?;
+    if !output.status.success(){return Err(format!("OpenCC : {}",String::from_utf8_lossy(&output.stderr).chars().take(200).collect::<String>()))}
+    let converted=String::from_utf8(output.stdout).map_err(|_|"OpenCC returned invalid UTF-8")?;
+    let rows:Vec<String>=converted.split_terminator('\n').map(str::to_owned).collect();
+    if rows.len()!=lines.len()||rows.iter().zip(lines).any(|(out,original)|out.is_empty()!=original.is_empty()){return Err("OpenCC : nombre de lignes incohérent".into())}
+    Ok(rows)
+}
 pub async fn studio_subtitles(State(a):State<Shared>,h:HeaderMap,Json(v):Json<SubtitleRequest>)->Api{
     authorize(&a,&h)?;
     let cues=match babelfish::subtitles::parse(&v.source){Ok(c)=>c,Err(e)=>return Ok(Json(json!({"valid":false,"error":e})))};
-    let rows:Vec<_>=cues.iter().map(|c|{let result=babelfish::subtitles::card_source(c,&v.video,&v.lang);let cleaned=babelfish::subtitles::clean_text(&c.text,&v.lang);json!({"start":c.start_ms,"end":c.end_ms,"text":cleaned,"original":c.text,"source":result.as_ref().ok(),"error":result.as_ref().err()})}).collect();
+    let cleaned:Vec<String>=cues.iter().map(|c|babelfish::subtitles::clean_text(&c.text,&v.lang)).collect();
+    let converted=if v.lang=="zh-TW"{match taiwanese_subtitles(&cleaned).await{Ok(rows)=>rows,Err(e)=>return Ok(Json(json!({"valid":false,"error":e})))}}else{cleaned.clone()};
+    let rows:Vec<_>=cues.iter().zip(cleaned.iter().zip(converted.iter())).map(|(c,(before,after))|{
+        let cue=babelfish::subtitles::Cue{start_ms:c.start_ms,end_ms:c.end_ms,text:after.clone()};
+        let result=babelfish::subtitles::card_source(&cue,&v.video,&v.lang);
+        json!({"start":c.start_ms,"end":c.end_ms,"text":after,"original":c.text,"converted":before!=after,"source":result.as_ref().ok(),"error":result.as_ref().err()})
+    }).collect();
     Ok(Json(json!({"valid":true,"cues":rows})))
 }
 
@@ -176,4 +203,19 @@ pub async fn studio_media_metadata(State(a):State<Shared>,h:HeaderMap,Json(v):Js
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  db.execute("INSERT INTO media_metadata(path,description,concept,tags,author,source,license) VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET description=excluded.description,concept=excluded.concept,tags=excluded.tags,author=excluded.author,source=excluded.source,license=excluded.license",params![v.path,v.description,v.concept,v.tags,v.author,v.source,v.license]).map_err(internal)?;
  Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod taiwanese_tests{
+ use super::*;
+ #[tokio::test]
+ async fn convert_batch_preserves_alignment(){
+  let input=vec!["她也和我在同一个大学".into(),"".into(),"软件和鼠标".into(),"你好。".into()];
+  let output=taiwanese_subtitles(&input).await.unwrap();
+  assert_eq!(output,vec!["她也和我在同一個大學","","軟體和滑鼠","你好。"]);
+  let c=babelfish::subtitles::Cue{start_ms:1250,end_ms:3100,text:output[0].clone()};
+  let source=babelfish::subtitles::card_source(&c,"abcdefghijk","zh-TW").unwrap();
+  assert!(source.contains("zh-TW: 她也和我在同一個大學"));
+  assert!(source.contains("start: 1\nend: 4"));
+ }
 }
