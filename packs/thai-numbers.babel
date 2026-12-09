@@ -1,0 +1,345 @@
+@babel 1
+@id pathway.th.numbers
+@title ภาษาไทย · ตัวเลขและราคา
+
+[one-discover]
+kind: discovery
+stage: discovery
+concept: number.1
+context: 1
+th: หนึ่ง
+
+[two-discover]
+kind: discovery
+stage: discovery
+concept: number.2
+context: 2
+th: สอง
+
+[three-discover]
+kind: discovery
+stage: discovery
+concept: number.3
+context: 3
+th: สาม
+
+[four-discover]
+kind: discovery
+stage: discovery
+concept: number.4
+context: 4
+th: สี่
+
+[one-listen]
+kind: dictation
+stage: vocabulary
+concept: number.1
+context: 🔊
+th: หนึ่ง
+
+[two-listen]
+kind: dictation
+stage: vocabulary
+concept: number.2
+context: 🔊
+th: สอง
+
+[three-listen]
+kind: dictation
+stage: vocabulary
+concept: number.3
+context: 🔊
+th: สาม
+
+[four-listen]
+kind: dictation
+stage: vocabulary
+concept: number.4
+context: 🔊
+th: สี่
+
+[one-recall]
+kind: production
+stage: review
+concept: number.1
+context: 1
+th: หนึ่ง
+
+[two-recall]
+kind: production
+stage: review
+concept: number.2
+context: 2
+th: สอง
+
+[three-recall]
+kind: production
+stage: review
+concept: number.3
+context: 3
+th: สาม
+
+[four-recall]
+kind: production
+stage: review
+concept: number.4
+context: 4
+th: สี่
+
+[five-discover]
+kind: discovery
+stage: discovery
+concept: number.5
+context: 5
+th: ห้า
+
+[six-discover]
+kind: discovery
+stage: discovery
+concept: number.6
+context: 6
+th: หก
+
+[seven-discover]
+kind: discovery
+stage: discovery
+concept: number.7
+context: 7
+th: เจ็ด
+
+[eight-discover]
+kind: discovery
+stage: discovery
+concept: number.8
+context: 8
+th: แปด
+
+[five-listen]
+kind: dictation
+stage: vocabulary
+concept: number.5
+context: 🔊
+th: ห้า
+
+[six-listen]
+kind: dictation
+stage: vocabulary
+concept: number.6
+context: 🔊
+th: หก
+
+[seven-listen]
+kind: dictation
+stage: vocabulary
+concept: number.7
+context: 🔊
+th: เจ็ด
+
+[eight-listen]
+kind: dictation
+stage: vocabulary
+concept: number.8
+context: 🔊
+th: แปด
+
+[five-recall]
+kind: production
+stage: review
+concept: number.5
+context: 5
+th: ห้า
+
+[six-recall]
+kind: production
+stage: review
+concept: number.6
+context: 6
+th: หก
+
+[seven-recall]
+kind: production
+stage: review
+concept: number.7
+context: 7
+th: เจ็ด
+
+[eight-recall]
+kind: production
+stage: review
+concept: number.8
+context: 8
+th: แปด
+
+[nine-discover]
+kind: discovery
+stage: discovery
+concept: number.9
+context: 9
+th: เก้า
+
+[ten-discover]
+kind: discovery
+stage: discovery
+concept: number.10
+context: 10
+th: สิบ
+
+[twenty-discover]
+kind: discovery
+stage: discovery
+concept: number.20
+context: 20
+th: ยี่สิบ
+
+[hundred-discover]
+kind: discovery
+stage: discovery
+concept: number.100
+context: 100
+th: หนึ่งร้อย
+
+[nine-listen]
+kind: dictation
+stage: vocabulary
+concept: number.9
+context: 🔊
+th: เก้า
+
+[ten-listen]
+kind: dictation
+stage: vocabulary
+concept: number.10
+context: 🔊
+th: สิบ
+
+[twenty-listen]
+kind: dictation
+stage: vocabulary
+concept: number.20
+context: 🔊
+th: ยี่สิบ
+
+[hundred-listen]
+kind: dictation
+stage: vocabulary
+concept: number.100
+context: 🔊
+th: หนึ่งร้อย
+
+[nine-recall]
+kind: production
+stage: review
+concept: number.9
+context: 9
+th: เก้า
+
+[ten-recall]
+kind: production
+stage: review
+concept: number.10
+context: 10
+th: สิบ
+
+[twenty-recall]
+kind: production
+stage: review
+concept: number.20
+context: 20
+th: ยี่สิบ
+
+[hundred-recall]
+kind: production
+stage: review
+concept: number.100
+context: 100
+th: หนึ่งร้อย
+
+[price20-discover]
+kind: discovery
+stage: discovery
+concept: th.price20
+context: ฿20
+th: ยี่สิบบาท
+
+[price35-discover]
+kind: discovery
+stage: discovery
+concept: th.price35
+context: ฿35
+th: สามสิบห้าบาท
+
+[price100-discover]
+kind: discovery
+stage: discovery
+concept: th.price100
+context: ฿100
+th: หนึ่งร้อยบาท
+th: ร้อยบาท
+
+[price150-discover]
+kind: discovery
+stage: discovery
+concept: th.price150
+context: ฿150
+th: หนึ่งร้อยห้าสิบบาท
+th: ร้อยห้าสิบบาท
+
+[price20-listen]
+kind: dictation
+stage: vocabulary
+concept: th.price20
+context: 🔊
+th: ยี่สิบบาท
+
+[price35-listen]
+kind: dictation
+stage: vocabulary
+concept: th.price35
+context: 🔊
+th: สามสิบห้าบาท
+
+[price100-listen]
+kind: dictation
+stage: vocabulary
+concept: th.price100
+context: 🔊
+th: หนึ่งร้อยบาท
+th: ร้อยบาท
+
+[price150-listen]
+kind: dictation
+stage: vocabulary
+concept: th.price150
+context: 🔊
+th: หนึ่งร้อยห้าสิบบาท
+th: ร้อยห้าสิบบาท
+
+[price20-recall]
+kind: production
+stage: review
+concept: th.price20
+context: ฿20
+th: ยี่สิบบาท
+
+[price35-recall]
+kind: production
+stage: review
+concept: th.price35
+context: ฿35
+th: สามสิบห้าบาท
+
+[price100-recall]
+kind: production
+stage: review
+concept: th.price100
+context: ฿100
+th: หนึ่งร้อยบาท
+th: ร้อยบาท
+
+[price150-recall]
+kind: production
+stage: review
+concept: th.price150
+context: ฿150
+th: หนึ่งร้อยห้าสิบบาท
+th: ร้อยห้าสิบบาท

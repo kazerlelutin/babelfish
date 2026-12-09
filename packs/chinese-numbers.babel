@@ -1,0 +1,345 @@
+@babel 1
+@id pathway.zh.numbers
+@title 中文 · 數字、時間與價格
+
+[one-discover]
+kind: discovery
+stage: discovery
+concept: number.1
+context: 1
+zh-TW: 一
+
+[two-discover]
+kind: discovery
+stage: discovery
+concept: number.2
+context: 2
+zh-TW: 二
+
+[three-discover]
+kind: discovery
+stage: discovery
+concept: number.3
+context: 3
+zh-TW: 三
+
+[four-discover]
+kind: discovery
+stage: discovery
+concept: number.4
+context: 4
+zh-TW: 四
+
+[one-listen]
+kind: dictation
+stage: vocabulary
+concept: number.1
+context: 🔊
+zh-TW: 一
+
+[two-listen]
+kind: dictation
+stage: vocabulary
+concept: number.2
+context: 🔊
+zh-TW: 二
+
+[three-listen]
+kind: dictation
+stage: vocabulary
+concept: number.3
+context: 🔊
+zh-TW: 三
+
+[four-listen]
+kind: dictation
+stage: vocabulary
+concept: number.4
+context: 🔊
+zh-TW: 四
+
+[one-recall]
+kind: production
+stage: review
+concept: number.1
+context: 1
+zh-TW: 一
+
+[two-recall]
+kind: production
+stage: review
+concept: number.2
+context: 2
+zh-TW: 二
+
+[three-recall]
+kind: production
+stage: review
+concept: number.3
+context: 3
+zh-TW: 三
+
+[four-recall]
+kind: production
+stage: review
+concept: number.4
+context: 4
+zh-TW: 四
+
+[five-discover]
+kind: discovery
+stage: discovery
+concept: number.5
+context: 5
+zh-TW: 五
+
+[six-discover]
+kind: discovery
+stage: discovery
+concept: number.6
+context: 6
+zh-TW: 六
+
+[seven-discover]
+kind: discovery
+stage: discovery
+concept: number.7
+context: 7
+zh-TW: 七
+
+[eight-discover]
+kind: discovery
+stage: discovery
+concept: number.8
+context: 8
+zh-TW: 八
+
+[five-listen]
+kind: dictation
+stage: vocabulary
+concept: number.5
+context: 🔊
+zh-TW: 五
+
+[six-listen]
+kind: dictation
+stage: vocabulary
+concept: number.6
+context: 🔊
+zh-TW: 六
+
+[seven-listen]
+kind: dictation
+stage: vocabulary
+concept: number.7
+context: 🔊
+zh-TW: 七
+
+[eight-listen]
+kind: dictation
+stage: vocabulary
+concept: number.8
+context: 🔊
+zh-TW: 八
+
+[five-recall]
+kind: production
+stage: review
+concept: number.5
+context: 5
+zh-TW: 五
+
+[six-recall]
+kind: production
+stage: review
+concept: number.6
+context: 6
+zh-TW: 六
+
+[seven-recall]
+kind: production
+stage: review
+concept: number.7
+context: 7
+zh-TW: 七
+
+[eight-recall]
+kind: production
+stage: review
+concept: number.8
+context: 8
+zh-TW: 八
+
+[nine-discover]
+kind: discovery
+stage: discovery
+concept: number.9
+context: 9
+zh-TW: 九
+
+[ten-discover]
+kind: discovery
+stage: discovery
+concept: number.10
+context: 10
+zh-TW: 十
+
+[eleven-discover]
+kind: discovery
+stage: discovery
+concept: number.11
+context: 11
+zh-TW: 十一
+
+[twenty-discover]
+kind: discovery
+stage: discovery
+concept: number.20
+context: 20
+zh-TW: 二十
+
+[nine-listen]
+kind: dictation
+stage: vocabulary
+concept: number.9
+context: 🔊
+zh-TW: 九
+
+[ten-listen]
+kind: dictation
+stage: vocabulary
+concept: number.10
+context: 🔊
+zh-TW: 十
+
+[eleven-listen]
+kind: dictation
+stage: vocabulary
+concept: number.11
+context: 🔊
+zh-TW: 十一
+
+[twenty-listen]
+kind: dictation
+stage: vocabulary
+concept: number.20
+context: 🔊
+zh-TW: 二十
+
+[nine-recall]
+kind: production
+stage: review
+concept: number.9
+context: 9
+zh-TW: 九
+
+[ten-recall]
+kind: production
+stage: review
+concept: number.10
+context: 10
+zh-TW: 十
+
+[eleven-recall]
+kind: production
+stage: review
+concept: number.11
+context: 11
+zh-TW: 十一
+
+[twenty-recall]
+kind: production
+stage: review
+concept: number.20
+context: 20
+zh-TW: 二十
+
+[hour2-discover]
+kind: discovery
+stage: discovery
+concept: zh.hour2
+context: 🕑
+zh-TW: 兩點
+
+[hour3-discover]
+kind: discovery
+stage: discovery
+concept: zh.hour3
+context: 🕒
+zh-TW: 三點
+
+[half3-discover]
+kind: discovery
+stage: discovery
+concept: zh.half3
+context: 🕞
+zh-TW: 三點半
+zh-TW: 三點三十分
+
+[price35-discover]
+kind: discovery
+stage: discovery
+concept: zh.price35
+context: 35 元
+zh-TW: 三十五元
+zh-TW: 三十五塊
+
+[hour2-listen]
+kind: dictation
+stage: vocabulary
+concept: zh.hour2
+context: 🔊
+zh-TW: 兩點
+
+[hour3-listen]
+kind: dictation
+stage: vocabulary
+concept: zh.hour3
+context: 🔊
+zh-TW: 三點
+
+[half3-listen]
+kind: dictation
+stage: vocabulary
+concept: zh.half3
+context: 🔊
+zh-TW: 三點半
+zh-TW: 三點三十分
+
+[price35-listen]
+kind: dictation
+stage: vocabulary
+concept: zh.price35
+context: 🔊
+zh-TW: 三十五元
+zh-TW: 三十五塊
+
+[hour2-recall]
+kind: production
+stage: review
+concept: zh.hour2
+context: 🕑
+zh-TW: 兩點
+
+[hour3-recall]
+kind: production
+stage: review
+concept: zh.hour3
+context: 🕒
+zh-TW: 三點
+
+[half3-recall]
+kind: production
+stage: review
+concept: zh.half3
+context: 🕞
+zh-TW: 三點半
+zh-TW: 三點三十分
+
+[price35-recall]
+kind: production
+stage: review
+concept: zh.price35
+context: 35 元
+zh-TW: 三十五元
+zh-TW: 三十五塊
