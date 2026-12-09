@@ -142,3 +142,23 @@ async fn focused_practice_filters_and_prioritizes(){
  assert!(focus_queue(&db,&packs,&Focus{lang:"ja".into(),skill:"writing".into()},0).unwrap().is_empty());
  assert!(focus_queue(&db,&packs,&Focus{lang:"ko".into(),skill:"invalid".into()},0).is_err());
 }
+
+#[tokio::test]
+async fn daily_goals_are_persistent_validated_and_language_specific(){
+ let(a,h)=fixture();
+ {let db=a.db.lock().unwrap();assert_eq!(daily_goal(&db,"ko").unwrap(),10);}
+ let v=save_daily_goal(State(a.clone()),h.clone(),Json(DailyGoal{lang:"ko".into(),target:6})).await.unwrap().0;
+ assert_eq!(v["target"],6);
+ assert_eq!(save_daily_goal(State(a.clone()),h.clone(),Json(DailyGoal{lang:"ko".into(),target:0})).await.unwrap_err(),StatusCode::BAD_REQUEST);
+ assert_eq!(save_daily_goal(State(a.clone()),h.clone(),Json(DailyGoal{lang:"xx".into(),target:10})).await.unwrap_err(),StatusCode::BAD_REQUEST);
+ assert_eq!(save_daily_goal(State(a.clone()),HeaderMap::new(),Json(DailyGoal{lang:"ko".into(),target:12})).await.unwrap_err(),StatusCode::UNAUTHORIZED);
+ let db=a.db.lock().unwrap();assert_eq!(daily_goal(&db,"ko").unwrap(),6);assert_eq!(daily_goal(&db,"ja").unwrap(),10);
+}
+#[test]
+fn recent_activity_is_filtered_by_language_and_time(){
+ let(a,_)=fixture();let t=1700000000i64;let db=a.db.lock().unwrap();
+ for (ts,lang,points) in [(t-33*86400,"ko",10),(t-1,"ko",7),(t,"ko",0),(t,"ja",10),(t+1,"ko",10)]{
+ db.execute("INSERT INTO attempts VALUES(?1,'regression','recall',?2,?3,0,0)",params![ts,lang,points]).unwrap();
+ }
+ let rows=activity_history(&db,"ko",t).unwrap();assert_eq!(rows.len(),2);assert_eq!(rows[0]["xp"],7);assert_eq!(rows[1]["xp"],0);
+}
