@@ -14,4 +14,5 @@ jobs:
       - run: cargo run -- validate packs/glyphs.babel
 
       - run: cargo test --features web --bin babelfish-web
+      - run: python3 -m unittest discover -s tools -p 'test_backup.py'
       - run: docker build -t babelfish-ci .
