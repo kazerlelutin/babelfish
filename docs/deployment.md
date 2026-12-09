@@ -20,3 +20,25 @@ Audio : Edge TTS non officiel, génération à la demande puis cache serveur. N�
 docker run --rm --env-file .env babelfish qr
 ```
 Cette commande conserve le secret existant. Ne pas relancer setup pour un compte déjà configuré : setup génère un nouveau secret. Le QR est écrit sur stderr, les variables sur stdout. Ne pas partager le QR ni le journal de cette commande.
+
+
+## Sauvegarde portable (ZIP)
+
+Arrêter l'instance avant l'export et la restauration. Utiliser une image Babelfish contenant la commande `babelfish-backup`. Remplacer les noms de volumes et d'image ci-dessous par ceux du déploiement.
+
+```sh
+mkdir -p backups
+docker run --rm --entrypoint babelfish-backup \
+  -v babelfish-data:/data -v "$PWD/backups:/backup" \
+  babelfish export /backup/babelfish.zip
+docker run --rm --entrypoint babelfish-backup \
+  -v "$PWD/backups:/backup:ro" babelfish check /backup/babelfish.zip
+docker volume create babelfish-restored
+docker run --rm --entrypoint babelfish-backup \
+  -v babelfish-restored:/data -v "$PWD/backups:/backup:ro" \
+  babelfish restore /backup/babelfish.zip
+```
+
+Configurer ensuite l'instance avec le nouveau volume et des identifiants valides. Garder l'ancien volume intact jusqu'à validation du fonctionnement.
+
+L'archive versionnée contient les fichiers de packs, médias associés, métadonnées, tentatives/XP, maîtrise, objectifs et files d'apprentissage persistantes. Les sessions d'authentification, état TOTP, variables d'environnement et cache audio régénérable ne sont pas exportés. Les secrets placés manuellement dans les fichiers de packs ne sont pas détectés. L'archive n'est pas chiffrée : la conserver dans un emplacement privé. Limite de 2 Gio de contenu et 20 000 fichiers. La validation contrôle les chemins, tailles, empreintes SHA-256, tables et intégrité SQLite ; elle ne garantit pas la validité pédagogique ni syntaxique des packs. La restauration refuse tout volume non vide et ne fusionne pas les données. Ne jamais restaurer sur un volume utilisé par un serveur en cours d'exécution. En cas d'interruption brutale, conserver l'ancien volume et recommencer sur un volume neuf.
