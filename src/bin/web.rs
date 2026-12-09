@@ -9,7 +9,7 @@ use totp_rs::{TOTP,Algorithm,Secret};
 use rusqlite::{Connection,params};
 use unicode_segmentation::UnicodeSegmentation;
 use sha2::{Sha256, Digest};
-const DB_SCHEMA: &str = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL); CREATE TABLE IF NOT EXISTS learning_sessions(pack TEXT,lang TEXT,queue TEXT NOT NULL,cursor INTEGER NOT NULL,PRIMARY KEY(pack,lang));";
+const DB_SCHEMA: &str = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS attempts(ts INTEGER,pack TEXT,card TEXT,lang TEXT,points INTEGER,assistance INTEGER,mistakes INTEGER); CREATE TABLE IF NOT EXISTS mastery(pack TEXT,card TEXT,lang TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(pack,card,lang)); CREATE TABLE IF NOT EXISTS concept_mastery(concept TEXT,lang TEXT,skill TEXT,level INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(concept,lang,skill)); CREATE TABLE IF NOT EXISTS media_metadata(path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL); CREATE TABLE IF NOT EXISTS completed_days(ts INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS auth_state(id INTEGER PRIMARY KEY,step INTEGER NOT NULL); INSERT OR IGNORE INTO auth_state VALUES(1,0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, expires INTEGER NOT NULL, epoch TEXT NOT NULL); CREATE TABLE IF NOT EXISTS learning_sessions(pack TEXT,lang TEXT,queue TEXT NOT NULL,cursor INTEGER NOT NULL,PRIMARY KEY(pack,lang)); CREATE TABLE IF NOT EXISTS daily_goals(lang TEXT PRIMARY KEY,target INTEGER NOT NULL CHECK(target BETWEEN 1 AND 100));";
 const SESSION_SECONDS: u64 = 30 * 24 * 3600;
 fn digest(s: &str) -> String { hex::encode(Sha256::digest(s.as_bytes())) }
 fn required_env(name:&str)->Result<String,Box<dyn std::error::Error>>{
@@ -124,6 +124,26 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"activity":timestamps,"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
 }
 
+
+fn daily_goal(db:&Connection,lang:&str)->Result<i64,ErrCode>{
+ match db.query_row("SELECT target FROM daily_goals WHERE lang=?1",[lang],|r|r.get(0)){
+ Ok(v)=>Ok(v),Err(rusqlite::Error::QueryReturnedNoRows)=>Ok(10),Err(e)=>Err(internal(e))}
+}
+#[derive(Deserialize)]struct DailyGoal{lang:String,target:i64}
+async fn save_daily_goal(State(a):State<Shared>,h:HeaderMap,Json(v):Json<DailyGoal>)->Api{
+ let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
+ if !LANGS.contains(&v.lang.as_str())||!(1..=100).contains(&v.target){return Err(StatusCode::BAD_REQUEST)}
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ db.execute("INSERT INTO daily_goals(lang,target) VALUES(?1,?2) ON CONFLICT(lang) DO UPDATE SET target=excluded.target",params![v.lang,v.target]).map_err(internal)?;
+ Ok(Json(json!({"lang":v.lang,"target":v.target})))
+}
+fn activity_history(db:&Connection,lang:&str,t:i64)->Result<Vec<Value>,ErrCode>{
+ // Return timestamps rather than UTC day buckets: the client groups by its local calendar.
+ // Include a two-day margin for time zones and daylight-saving transitions.
+ let mut q=db.prepare("SELECT ts,points,assistance,mistakes FROM attempts WHERE lang=?1 AND ts>=?2 AND ts<=?3 ORDER BY ts").map_err(internal)?;
+ let rows=q.query_map(params![lang,t-32*86400,t],|r|Ok(json!({"ts":r.get::<_,i64>(0)?,"xp":r.get::<_,i64>(1)?,"assistance":r.get::<_,i64>(2)?,"mistakes":r.get::<_,i64>(3)?}))).map_err(internal)?.collect::<Result<Vec<_>,_>>().map_err(internal)?;
+ Ok(rows)
+}
 fn progress_report(db:&Connection,packs:&[Pack],t:i64)->Result<Value,ErrCode>{
  let mut report=vec![];
  for lang in LANGS{
@@ -150,7 +170,7 @@ fn progress_report(db:&Connection,packs:&[Pack],t:i64)->Result<Value,ErrCode>{
    rows.push(json!({"id":id,"label":label,"known":known,"studied":seen,"skills":skills}));
   }
   let (attempts,xp,assisted,mistakes):(i64,i64,i64,i64)=db.query_row("SELECT COUNT(*),COALESCE(SUM(points),0),COALESCE(SUM(CASE WHEN assistance>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(mistakes),0) FROM attempts WHERE lang=?1",[lang],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(internal)?;
-  report.push(json!({"lang":lang,"cards":{"total":total,"studied":studied,"acquired":acquired,"due":due},"skills":skills.into_iter().map(|(skill,v)|json!({"skill":skill,"total":v[0],"studied":v[1],"acquired":v[2],"due":v[3]})).collect::<Vec<_>>(),"concepts":rows,"known_concepts":known_concepts,"studied_concepts":studied_concepts,"attempts":attempts,"xp":xp,"assisted":assisted,"mistakes":mistakes}));
+  report.push(json!({"lang":lang,"cards":{"total":total,"studied":studied,"acquired":acquired,"due":due},"skills":skills.into_iter().map(|(skill,v)|json!({"skill":skill,"total":v[0],"studied":v[1],"acquired":v[2],"due":v[3]})).collect::<Vec<_>>(),"concepts":rows,"known_concepts":known_concepts,"studied_concepts":studied_concepts,"attempts":attempts,"xp":xp,"assisted":assisted,"mistakes":mistakes,"daily_goal":daily_goal(db,lang)?,"history":activity_history(db,lang,t)?}));
  }
  Ok(json!({"languages":report}))
 }
@@ -480,7 +500,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/progress/goal",post(save_daily_goal)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
 
