@@ -204,3 +204,18 @@ pub async fn studio_media_metadata(State(a):State<Shared>,h:HeaderMap,Json(v):Js
  db.execute("INSERT INTO media_metadata(path,description,concept,tags,author,source,license) VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET description=excluded.description,concept=excluded.concept,tags=excluded.tags,author=excluded.author,source=excluded.source,license=excluded.license",params![v.path,v.description,v.concept,v.tags,v.author,v.source,v.license]).map_err(internal)?;
  Ok(Json(json!({"ok":true})))
 }
+
+#[cfg(test)]
+mod taiwanese_tests{
+ use super::*;
+ #[tokio::test]
+ async fn convert_batch_preserves_alignment(){
+  let input=vec!["她也和我在同一个大学".into(),"".into(),"软件和鼠标".into(),"你好。".into()];
+  let output=taiwanese_subtitles(&input).await.unwrap();
+  assert_eq!(output,vec!["她也和我在同一個大學","","軟體和滑鼠","你好。"]);
+  let c=babelfish::subtitles::Cue{start_ms:1250,end_ms:3100,text:output[0].clone()};
+  let source=babelfish::subtitles::card_source(&c,"abcdefghijk","zh-TW").unwrap();
+  assert!(source.contains("zh-TW: 她也和我在同一個大學"));
+  assert!(source.contains("start: 1\nend: 4"));
+ }
+}
