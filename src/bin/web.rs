@@ -254,15 +254,23 @@ fn concept_level(db:&Connection,id:&str,lang:&str,skill:&str)->Result<(i64,i64),
 fn card_payload(db:&Connection,p:&Pack,c:&babelfish::Card,i:usize,pack:usize,lang:&str,level:i64,position:usize,length:usize,remaining:usize)->Result<Value,ErrCode>{
  Ok(json!({"position":position,"length":length,"remaining":remaining,"pack":pack,"lang":lang,"card":i,"pack_title":p.title.as_deref().unwrap_or(&p.id),"mastery":level,"skill":c.learning_skill(),"concept_progress":concept_progress(db,c,lang)?,"context":if c.kind=="production"{&c.context}else{"🔊 → ✎"},"cue":if c.kind!="production"{&c.context}else{""},"kind":c.kind,"tiles":if ["compose","recognize"].contains(&c.kind.as_str()){let mut tiles=c.tiles.clone();use rand::seq::SliceRandom;tiles.shuffle(&mut rand::thread_rng());tiles}else{vec![]},"model":if c.kind=="trace"{Some(&c.strokes)}else{None},"stage":c.stage,"video":if c.kind=="video"{Some(json!({"id":c.youtube,"start":c.start.unwrap_or(0),"end":c.end}))}else{None},"hints":c.answers.keys().filter(|l|l.as_str()!=lang).collect::<Vec<_>>(),"image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",pack,i))}else{None}}))
 }
-#[derive(Deserialize)]struct GlobalReview { #[serde(default)] restart:bool }
+#[derive(Deserialize)]struct GlobalReview { #[serde(default)] restart:bool, #[serde(default)] focus:Option<Focus> }
+#[derive(Deserialize,Clone)]struct Focus { lang:String, skill:String }
+fn focus_queue(db:&Connection,packs:&[Pack],focus:&Focus,t:i64)->Result<Vec<(String,String,String)>,ErrCode>{
+ if !LANGS.contains(&focus.lang.as_str())||!babelfish::SKILLS.contains(&focus.skill.as_str()){return Err(StatusCode::BAD_REQUEST)}
+ let mut candidates=vec![];
+ for p in packs{for c in &p.cards{if c.kind=="discovery"||c.learning_skill()!=focus.skill||!playable(c,&focus.lang){continue}let(level,due)=mastery(db,&p.id,&c.id,&focus.lang)?;if level<0{continue}let weakness=if let Some(id)=&c.concept{concept_level(db,id,&focus.lang,&focus.skill)?.0}else{level};if level>=3&&weakness>=3{continue}candidates.push((due>t,weakness.max(0),level,due,p.id.clone(),c.id.clone(),focus.lang.clone()));}}
+ candidates.sort();Ok(candidates.into_iter().take(12).map(|(_,_,_,_,p,c,l)|(p,c,l)).collect())
+}
 async fn global_review(State(a):State<Shared>,h:HeaderMap,Json(v):Json<GlobalReview>)->Api{
  let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
  let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
  if v.restart||s.review.is_none(){
+ if let Some(focus)=&v.focus{let cards=focus_queue(&db,&catalog,focus,now() as i64)?;s.review=Some(ReviewQueue{cards,cursor:0});s.exercise=None;}else{
  let mut due_cards=vec![];let t=now() as i64;
  for p in catalog.iter(){for c in &p.cards{for l in LANGS{if c.kind=="discovery"||!playable(c,l){continue}let(level,due)=mastery(&db,&p.id,&c.id,l)?;if level>=0&&due<=t{due_cards.push((due,p.id.clone(),c.id.clone(),l.to_owned()))}}}}
- due_cards.sort();s.review=Some(ReviewQueue{cards:due_cards.into_iter().map(|(_,p,c,l)|(p,c,l)).collect(),cursor:0});s.exercise=None;
+ due_cards.sort();s.review=Some(ReviewQueue{cards:due_cards.into_iter().map(|(_,p,c,l)|(p,c,l)).collect(),cursor:0});s.exercise=None;}
  }else if s.exercise.as_ref().is_some_and(|e|e.done){if let Some(q)=s.review.as_mut(){q.cursor+=1} s.exercise=None;}
  let q=s.review.as_mut().ok_or(StatusCode::CONFLICT)?;
  while let Some((pid,cid,lang))=q.cards.get(q.cursor){
