@@ -64,15 +64,15 @@ async fn mixed_review_excludes_discovery_and_advances_only_after_completion() {
     }}
     let v=begin(&a,&h,None,false,true).await;
     assert_eq!(v["card"],1);
-    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:true})).await.unwrap().0;
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:true,focus:None})).await.unwrap().0;
     assert_eq!(v["lang"],"ko");assert_eq!(v["card"],1);assert_eq!(v["length"],2);
-    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0;
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false,focus:None})).await.unwrap().0;
     assert_eq!(v["card"],1);
     act(&a,&h,"answer",Some("물")).await.unwrap();
-    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0;
+    let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false,focus:None})).await.unwrap().0;
     assert_eq!(v["lang"],"zh-TW");assert_eq!(v["card"],2);
     act(&a,&h,"answer",Some("茶")).await.unwrap();
-    assert_eq!(global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false})).await.unwrap().0["end"],true);
+    assert_eq!(global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false,focus:None})).await.unwrap().0["end"],true);
 }
 
 #[tokio::test]
@@ -124,4 +124,21 @@ async fn dashboard_counts_only_available_scored_cards_and_unique_concepts(){
  assert_eq!(zh["cards"]["studied"],0);
  assert_eq!(zh["known_concepts"],0);
  assert_eq!(progress(State(a),HeaderMap::new()).await.unwrap_err(),StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn focused_practice_filters_and_prioritizes(){
+ let(a,h)=fixture();
+ {let db=a.db.lock().unwrap();
+ for (card,lang,level,due) in [("discover","ko",0,0),("recall","ko",1,0),("tea","ko",0,9999999999i64),("recall","zh-TW",0,0)]{
+ db.execute("INSERT INTO mastery VALUES('regression',?1,?2,?3,?4)",params![card,lang,level,due]).unwrap();
+ }}
+ let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:true,focus:Some(Focus{lang:"ko".into(),skill:"writing".into()})})).await.unwrap().0;
+ assert_eq!(v["length"],2);assert_eq!(v["card"],1);assert_eq!(v["lang"],"ko");
+ act(&a,&h,"answer",Some("물")).await.unwrap();
+ let v=global_review(State(a.clone()),h.clone(),Json(GlobalReview{restart:false,focus:None})).await.unwrap().0;
+ assert_eq!(v["card"],2);
+ let db=a.db.lock().unwrap();let packs=a.packs.lock().unwrap();
+ assert!(focus_queue(&db,&packs,&Focus{lang:"ja".into(),skill:"writing".into()},0).unwrap().is_empty());
+ assert!(focus_queue(&db,&packs,&Focus{lang:"ko".into(),skill:"invalid".into()},0).is_err());
 }
