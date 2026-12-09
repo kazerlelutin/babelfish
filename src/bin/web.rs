@@ -123,6 +123,43 @@ async fn library(State(a):State<Shared>,h:HeaderMap)->Api{
  let today=t/86400;
  Ok(Json(json!({"packs":packs,"stats":stats,"due":due_total,"streak":streak(&days,today),"activity":timestamps,"week":(today-6..=today).map(|d|json!({"day":d,"active":days.contains(&d)})).collect::<Vec<_>>()})))
 }
+
+fn progress_report(db:&Connection,packs:&[Pack],t:i64)->Result<Value,ErrCode>{
+ let mut report=vec![];
+ for lang in LANGS{
+  let mut concepts:std::collections::BTreeMap<String,(String, std::collections::BTreeMap<String,(i64,i64)>)>=std::collections::BTreeMap::new();
+  let(mut total,mut studied,mut acquired,mut due)=(0,0,0,0);
+  let mut skills:std::collections::BTreeMap<String,[i64;4]>=std::collections::BTreeMap::new();
+  for p in packs{for c in p.cards.iter().filter(|c|c.kind!="discovery"&&playable(c,lang)){
+   let(level,date)=mastery(db,&p.id,&c.id,lang)?;
+   total+=1;if level>=0{studied+=1}if level>=3{acquired+=1}if level>=0&&date<=t{due+=1}
+   let skill=c.learning_skill();
+   let stat=skills.entry(skill.into()).or_default();stat[0]+=1;if level>=0{stat[1]+=1}if level>=3{stat[2]+=1}if level>=0&&date<=t{stat[3]+=1}
+   if let Some(key)=&c.concept{
+    let label=c.answers.get(lang).and_then(|v|v.first()).cloned().unwrap_or_default();
+    let entry=concepts.entry(key.clone()).or_insert_with(||(label,std::collections::BTreeMap::new()));
+    if !entry.1.contains_key(skill){entry.1.insert(skill.into(),concept_level(db,key,lang,skill)?);}
+   }
+  }}
+  let mut rows=vec![];let mut known_concepts=0;let mut studied_concepts=0;
+  for(id,(label,levels))in concepts{
+   let known=levels.values().all(|(level,_)|*level>=3);
+   let seen=levels.values().any(|(level,_)|*level>=0);
+   if known{known_concepts+=1}if seen{studied_concepts+=1}
+   let skills=levels.into_iter().map(|(skill,(level,date))|json!({"skill":skill,"level":level,"due":level>=0&&date<=t})).collect::<Vec<_>>();
+   rows.push(json!({"id":id,"label":label,"known":known,"studied":seen,"skills":skills}));
+  }
+  let (attempts,xp,assisted,mistakes):(i64,i64,i64,i64)=db.query_row("SELECT COUNT(*),COALESCE(SUM(points),0),COALESCE(SUM(CASE WHEN assistance>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(mistakes),0) FROM attempts WHERE lang=?1",[lang],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(internal)?;
+  report.push(json!({"lang":lang,"cards":{"total":total,"studied":studied,"acquired":acquired,"due":due},"skills":skills.into_iter().map(|(skill,v)|json!({"skill":skill,"total":v[0],"studied":v[1],"acquired":v[2],"due":v[3]})).collect::<Vec<_>>(),"concepts":rows,"known_concepts":known_concepts,"studied_concepts":studied_concepts,"attempts":attempts,"xp":xp,"assisted":assisted,"mistakes":mistakes}));
+ }
+ Ok(json!({"languages":report}))
+}
+async fn progress(State(a):State<Shared>,h:HeaderMap)->Api{
+ let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;
+ let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let db=a.db.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ Ok(Json(progress_report(&db,&catalog,now() as i64)?))
+}
 #[derive(Deserialize)]struct Start { pack:usize,lang:String,after:Option<usize>,#[serde(default)] review:bool,#[serde(default)] learn:bool, #[serde(default)] adaptive:bool }
 async fn start(State(a):State<Shared>,h:HeaderMap,Json(v):Json<Start>)->Api{
  let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let s=session(&a,&mut auth,&h)?;
@@ -435,7 +472,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
 

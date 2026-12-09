@@ -102,3 +102,26 @@ fn adaptive_limits_new_concepts(){
  let p=babelfish::parse(&src).unwrap();let db=a.db.lock().unwrap();
  assert_eq!(learning_queue(&db,&p,"ko",0).unwrap().len(),4);
 }
+
+#[tokio::test]
+async fn dashboard_counts_only_available_scored_cards_and_unique_concepts(){
+ let(a,h)=fixture();
+ {let db=a.db.lock().unwrap();
+ db.execute("INSERT INTO mastery VALUES('regression','discover','ko',3,0)",[]).unwrap();
+ db.execute("INSERT INTO mastery VALUES('regression','recall','ko',3,0)",[]).unwrap();
+ db.execute("INSERT INTO concept_mastery VALUES('food.water','ko','writing',3,0)",[]).unwrap();
+ }
+ let v=progress(State(a.clone()),h.clone()).await.unwrap().0;
+ let ko=v["languages"].as_array().unwrap().iter().find(|x|x["lang"]=="ko").unwrap();
+ assert_eq!(ko["cards"]["total"],2);
+ assert_eq!(ko["cards"]["studied"],1);
+ assert_eq!(ko["cards"]["acquired"],1);
+ assert_eq!(ko["cards"]["due"],1);
+ assert_eq!(ko["concepts"].as_array().unwrap().len(),1);
+ assert_eq!(ko["known_concepts"],1);
+ assert_eq!(ko["attempts"],0);
+ let zh=v["languages"].as_array().unwrap().iter().find(|x|x["lang"]=="zh-TW").unwrap();
+ assert_eq!(zh["cards"]["studied"],0);
+ assert_eq!(zh["known_concepts"],0);
+ assert_eq!(progress(State(a),HeaderMap::new()).await.unwrap_err(),StatusCode::UNAUTHORIZED);
+}
