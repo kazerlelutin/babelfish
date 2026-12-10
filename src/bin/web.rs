@@ -476,7 +476,7 @@ fn zhuyin_key(s:&str)->String{s.chars().filter(|c|!c.is_whitespace()&&*c!='ˉ').
 fn zhuyin_index()->Result<&'static HashMap<String,Vec<String>>,ErrCode>{
  static INDEX:std::sync::OnceLock<HashMap<String,Vec<String>>>=std::sync::OnceLock::new();
  if let Some(index)=INDEX.get(){return Ok(index)}
- // Debian unicode-data ships Unihan readings in a zip. Python is already
+ // Debian unicode-data ships compressed Unihan readings. Python is already
  // installed for TTS and backups; extract only the public readings table.
  let out=std::process::Command::new("python3").args(["-c",include_str!("../../tools/zhuyin.py")]).output().map_err(internal)?;
  if !out.status.success(){eprintln!("Zhuyin dictionary unavailable: {}",String::from_utf8_lossy(&out.stderr));return Err(StatusCode::SERVICE_UNAVAILABLE)}
