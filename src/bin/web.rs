@@ -470,6 +470,26 @@ mod enrollment_tests {
         assert_eq!(enrollment_uri("a+b @台", "ABC234"), "otpauth://totp/Babelfish:a%2Bb%20%40%E5%8F%B0?secret=ABC234&issuer=Babelfish&algorithm=SHA1&digits=6&period=30");
     }
 }
+
+#[derive(Deserialize)]struct ZhuyinQuery{reading:String}
+fn zhuyin_key(s:&str)->String{s.chars().filter(|c|!c.is_whitespace()&&*c!='ˉ').collect()}
+fn zhuyin_index()->Result<&'static HashMap<String,Vec<String>>,ErrCode>{
+ static INDEX:std::sync::OnceLock<HashMap<String,Vec<String>>>=std::sync::OnceLock::new();
+ if let Some(index)=INDEX.get(){return Ok(index)}
+ // Debian unicode-data ships compressed Unihan readings. Python is already
+ // installed for TTS and backups; extract only the public readings table.
+ let out=std::process::Command::new("python3").args(["-c",include_str!("../../tools/zhuyin.py")]).output().map_err(internal)?;
+ if !out.status.success(){eprintln!("Zhuyin dictionary unavailable: {}",String::from_utf8_lossy(&out.stderr));return Err(StatusCode::SERVICE_UNAVAILABLE)}
+ let index:HashMap<String,Vec<String>>=serde_json::from_slice(&out.stdout).map_err(internal)?;
+ let _=INDEX.set(index);Ok(INDEX.get().unwrap())
+}
+async fn zhuyin_candidates(State(a):State<Shared>,h:HeaderMap,Json(v):Json<ZhuyinQuery>)->Api{
+ {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;}
+ let reading=zhuyin_key(&v.reading);
+ if reading.is_empty()||reading.chars().count()>4||!reading.chars().all(|c|('\u{3105}'..='\u{3129}').contains(&c)||"ˊˇˋ˙".contains(c)){return Err(StatusCode::BAD_REQUEST)}
+ let candidates=tokio::task::spawn_blocking(move||{let index=zhuyin_index()?;Ok::<_,ErrCode>(index.get(&reading).cloned().unwrap_or_default())}).await.map_err(internal)??;
+ Ok(Json(json!({"candidates":candidates})))
+}
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
     if std::env::args().nth(1).as_deref()==Some("qr"){
@@ -500,7 +520,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/progress/goal",post(save_daily_goal)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/ime/zhuyin",post(zhuyin_candidates)).route("/api/progress/goal",post(save_daily_goal)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
 
