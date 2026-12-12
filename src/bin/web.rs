@@ -512,6 +512,31 @@ async fn kana_candidates(State(a):State<Shared>,h:HeaderMap,Json(v):Json<ZhuyinQ
  Ok(Json(json!({"candidates":candidates})))
 }
 #[cfg(test)]#[test]fn kana_normalization(){assert_eq!(kana_key("カタカナ"),"かたかな");assert_eq!(kana_key("みず"),"みず");}
+
+#[derive(Deserialize)]struct OfflineRequest{pack:usize,lang:String}
+fn offline_kind(c:&babelfish::Card)->bool{matches!(c.kind.as_str(),"production"|"dictation"|"script")}
+fn offline_revision(c:&babelfish::Card,lang:&str)->String{
+ digest(&json!([c.id,c.kind,c.context,c.image,c.concept,c.skill,c.answers.get(lang)]).to_string())
+}
+async fn offline_pack(State(a):State<Shared>,h:HeaderMap,Json(v):Json<OfflineRequest>)->Api{
+ {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;}
+ if !LANGS.contains(&v.lang.as_str()){return Err(StatusCode::BAD_REQUEST)}
+ let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+ let p=catalog.get(v.pack).ok_or(StatusCode::NOT_FOUND)?;
+ let cards=p.cards.iter().enumerate().filter(|(_,c)|offline_kind(c)&&playable(c,&v.lang)).take(100).map(|(i,c)|json!({
+ "id":c.id,"kind":c.kind,"context":c.context,"answers":c.answers.get(&v.lang),"revision":offline_revision(c,&v.lang),
+ "image":if c.image.is_some()||builtin_image(&p.id,&c.id).is_some(){Some(format!("/api/image/{}/{}",v.pack,i))}else{None},
+ "audio":if c.kind=="dictation"{Some(format!("/api/offline/audio/{}/{}/{}",v.pack,i,v.lang))}else{None}
+ })).collect::<Vec<_>>();
+ Ok(Json(json!({"pack":p.id,"title":p.title.as_deref().unwrap_or(&p.id),"lang":v.lang,"cards":cards})))
+}
+async fn offline_audio(State(a):State<Shared>,h:HeaderMap,Path((p,c,lang)):Path<(usize,usize,String)>)->Result<Response,ErrCode>{
+ {let mut auth=a.auth.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;session(&a,&mut auth,&h)?;}
+ let phrase={let catalog=a.packs.lock().map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;let card=catalog.get(p).and_then(|p|p.cards.get(c)).filter(|c|c.kind=="dictation"&&playable(c,&lang)).ok_or(StatusCode::NOT_FOUND)?;card.answers.get(&lang).and_then(|v|v.first()).ok_or(StatusCode::NOT_FOUND)?.clone()};
+ let path=generate_audio(&lang,&phrase).await?;
+ let bytes=tokio::fs::read(path).await.map_err(internal)?;
+ Ok(([(header::CONTENT_TYPE,"audio/mpeg"),(header::CACHE_CONTROL,"private, no-store")],bytes).into_response())
+}
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
     if std::env::args().nth(1).as_deref()==Some("qr"){
@@ -542,7 +567,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     let mut paths=std::fs::read_dir("/data/packs")?.collect::<Result<Vec<_>,_>>()?;paths.sort_by_key(|e|e.path());
     for e in paths {if e.path().extension().and_then(|x|x.to_str())==Some("babel"){packs.push(babelfish::parse(&std::fs::read_to_string(e.path())?)?);}}
     let a=Arc::new(App{db:Mutex::new(db),packs:Mutex::new(packs),user,hash,totp,auth:Mutex::new(Auth::default()),secure:std::env::var("BABEL_INSECURE_LOCAL").as_deref()!=Ok("1")});
-    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/manifest.webmanifest",get(||async{([(header::CONTENT_TYPE,"application/manifest+json")],include_str!("../../web/manifest.webmanifest"))})).route("/app-icon.svg",get(||async{([(header::CONTENT_TYPE,"image/svg+xml")],include_str!("../../web/app-icon.svg"))})).route("/sw.js",get(||async{([(header::CONTENT_TYPE,"application/javascript"),(header::CACHE_CONTROL,"no-cache")],include_str!("../../web/sw.js"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/ime/zhuyin",post(zhuyin_candidates)).route("/api/ime/kana",post(kana_candidates)).route("/api/progress/goal",post(save_daily_goal)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
+    let app=Router::new().route("/api/studio",get(studio_list)).route("/api/studio/source/{id}",get(studio_source)).route("/api/studio/validate",post(studio_validate)).route("/api/studio/subtitles",post(studio_subtitles)).route("/api/studio/save",post(studio_save)).route("/api/studio/media/{ext}",post(studio_media)).route("/api/studio/media/catalog",get(studio_media_catalog)).route("/api/studio/media/metadata",post(studio_media_metadata)).route("/api/studio/audio",post(studio_audio)).route("/api/studio/preview",get(studio_preview)).route("/studio",get(||async{Html(include_str!("../../web/studio.html"))})).route_layer(axum::middleware::from_fn(studio_origin)).route("/",get(||async{Html(include_str!("../../web/index.html"))})).route("/manifest.webmanifest",get(||async{([(header::CONTENT_TYPE,"application/manifest+json")],include_str!("../../web/manifest.webmanifest"))})).route("/app-icon.svg",get(||async{([(header::CONTENT_TYPE,"image/svg+xml")],include_str!("../../web/app-icon.svg"))})).route("/sw.js",get(||async{([(header::CONTENT_TYPE,"application/javascript"),(header::CACHE_CONTROL,"no-cache")],include_str!("../../web/sw.js"))})).route("/health",get(||async{"ok"})).route("/api/login",post(login)).route("/api/login/verify",post(verify_code)).route("/api/logout",post(logout)).route("/api/library",get(library)).route("/api/progress",get(progress)).route("/api/offline/pack",post(offline_pack)).route("/api/offline/audio/{p}/{c}/{lang}",get(offline_audio)).route("/offline",get(||async{Html(include_str!("../../web/offline.html"))})).route("/api/ime/zhuyin",post(zhuyin_candidates)).route("/api/ime/kana",post(kana_candidates)).route("/api/progress/goal",post(save_daily_goal)).route("/api/start",post(start)).route("/api/review",post(global_review)).route("/api/action",post(action)).route("/api/image/{p}/{c}",get(image)).route("/api/audio/{p}/{c}",get(audio)).with_state(a);
     let listener=tokio::net::TcpListener::bind("0.0.0.0:8080").await?;axum::serve(listener,app).await?;Ok(())
 }
 
