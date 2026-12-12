@@ -46,3 +46,23 @@ L'archive versionnée contient les fichiers de packs, médias associés, métado
 ## Conversion des sous-titres chinois
 
 L'import zh-TW utilise OpenCC localement avec le profil `s2twp.json` (traditionnel taïwanais et expressions régionales). Le paquet `opencc` est installé dans l'image Docker ; pour un serveur lancé directement sur Debian, installer `sudo apt install opencc`. Aucun appel à un service externe. Le texte original et les horodatages restent disponibles dans l'aperçu d'import. Relire les conversions contextuelles avant d'enregistrer : elles ne garantissent pas une adaptation parfaite du vocabulaire oral. Les autres langues et les packs déjà enregistrés restent inchangés. Le nettoyage générique du CLI ne réalise pas cette conversion.
+
+
+## PWA et pratique hors connexion
+
+Sur une instance HTTPS, installer Babelfish depuis le menu du navigateur compatible. L'installation et le téléchargement des parcours sont distincts : ouvrir Hors connexion, sélectionner un parcours et une langue, puis précharger les cartes. Attendre la confirmation avant de quitter le réseau. Les cartes de production, script et dictée sont disponibles dans cette version, avec leurs images et les audios de dictée. Limites : 100 cartes et 100 Mio de médias par préchargement. Les vidéos, tracés, tuiles et IME intégrés nécessitant le serveur restent en ligne ; utiliser les IME natifs hors connexion.
+
+IndexedDB conserve les réponses, médias et tentatives sur l'appareil, sans chiffrement applicatif. Utiliser uniquement un appareil privé. Une déconnexion du serveur ne supprime pas automatiquement ces données ; le bouton Effacer les données locales supprime aussi les tentatives non synchronisées. Un navigateur peut évincer le stockage local. Les sauvegardes serveur ne comprennent que les tentatives déjà synchronisées.
+
+La synchronisation s'effectue à l'ouverture de la page hors connexion et au retour du réseau pendant que cette page est ouverte, ou via le bouton Synchroniser. Une session valide est requise. Chaque tentative est identifiée par un UUID, et les reçus sont sauvegardés dans SQLite et dans les archives portables. Les cartes modifiées ou supprimées sont refusées sans effacer la tentative locale. Les tentatives anciennes ne remplacent pas une maîtrise plus récente. Les tentatives de plus de 90 jours sont refusées. La file adaptative en ligne reste indépendante.
+
+## Vérification avant V1
+
+- CI Rust, validation des packs et sauvegarde/restauration sur un volume neuf.
+- Vérification Docker des dictionnaires Unihan et SKK.
+- Test manuel sur PC et mobile : connexion, téléchargement, coupure réseau, dictée, fermeture et réouverture de la PWA, retour réseau, synchronisation répétée sans doublons.
+- Vérifier le refus d'une carte modifiée et la conservation de la tentative locale.
+- Vérifier les mises à jour du service worker, les quotas et l'effacement local.
+- Tester les claviers virtuels et IME natifs dans les quatre langues.
+- Contrôler les permissions du volume, HTTPS, sauvegardes privées et dépendances avant exposition.
+- La refonte UI/UX et la validation complète de bout en bout restent des chantiers séparés.
