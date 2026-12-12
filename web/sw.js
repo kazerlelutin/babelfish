@@ -1,5 +1,5 @@
-const CACHE='babelfish-shell-v1';
-const SHELL=['/','/manifest.webmanifest','/app-icon.svg'];
+const CACHE='babelfish-shell-v2';
+const SHELL=['/offline','/','/manifest.webmanifest','/app-icon.svg'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('babelfish-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
