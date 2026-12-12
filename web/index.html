@@ -119,11 +119,24 @@ function renderKeyboard(){
  const modes=$('keyboardModes'),rows=$('keyboardRows');modes.replaceChildren();rows.replaceChildren();let layout;
  if(lang==='zh-TW'){renderZh(modes,rows);return;}
  if(lang==='th'||lang==='ko'){const b=keyButton('⇧',()=>{keyboardShift=!keyboardShift;renderKeyboard()},modes);b.setAttribute('aria-pressed',String(keyboardShift));layout=lang==='th'?(keyboardShift?thaiShiftRows:thaiRows):(keyboardShift?koreanShiftRows:koreanRows)}
- else{for(const [id,label] of [['hira','ひらがな'],['kata','カタカナ']]){const b=keyButton(label,()=>{kanaMode=id;renderKeyboard()},modes);b.setAttribute('aria-pressed',String(kanaMode===id))}layout=kanaRows.map(row=>row.map(ch=>kanaMode==='kata'&&ch>='ぁ'&&ch<='ゖ'?String.fromCharCode(ch.charCodeAt(0)+96):ch));}
+ else{for(const [id,label] of [['hira','ひらがな'],['kata','カタカナ']]){const b=keyButton(label,()=>{kanaMode=id;renderKeyboard()},modes);b.setAttribute('aria-pressed',String(kanaMode===id))}keyButton('変換',()=>convertKana(rows),modes);layout=kanaRows.map(row=>row.map(ch=>kanaMode==='kata'&&ch>='ぁ'&&ch<='ゖ'?String.fromCharCode(ch.charCodeAt(0)+96):ch));}
  for(const row of layout){const div=document.createElement('div');div.className='keyrow';for(const ch of row)keyButton(ch,()=>keyboardInsert(ch),div);rows.append(div)}
  const digits=document.createElement('div');digits.className='keyrow';for(const ch of '1234567890')keyButton(ch,()=>keyboardInsert(ch),digits);rows.append(digits)
 }
 
+
+let kanaRequest=0;
+async function convertKana(rows){
+ const input=$('answer'),value=input.value,end=input.selectionEnd??value.length;
+ let start=input.selectionStart??end;
+ if(start===end){const match=value.slice(0,end).match(/[ぁ-ゖァ-ヶー]+$/u);if(!match)return;start=end-match[0].length;}
+ const reading=value.slice(start,end);if(!/^[ぁ-ゖァ-ヶー]{1,32}$/u.test(reading))return;
+ const request=++kanaRequest,exercise=currentCardPayload;
+ const result=document.createElement('div');result.className='row';rows.prepend(result);result.textContent='変換…';
+ try{const v=await api('/api/ime/kana',{reading});if(request!==kanaRequest||exercise!==currentCardPayload||input.value!==value||!keyboardAllowed()||lang!=='ja'||!result.isConnected)return;
+ result.replaceChildren();for(const candidate of [reading,...new Set(v.candidates.filter(c=>c!==reading))])keyButton(candidate,()=>{if(input.value!==value||exercise!==currentCardPayload)return;input.setRangeText(candidate,start,end,'end');input.focus({preventScroll:true});renderKeyboard()},result);
+ }catch(e){if(result.isConnected)result.textContent='変換できません';}
+}
 function renderZh(modes,rows){
  const composition=document.createElement('span');composition.textContent=zhBuffer||'ㄅㄆㄇㄈ';composition.setAttribute('aria-live','polite');modes.append(composition);
  keyButton('×',()=>{resetZh();renderKeyboard()},modes);
