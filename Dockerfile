@@ -8,6 +8,8 @@ ENV PATH="/opt/tts/bin:$PATH"
 COPY --from=build /app/target/release/babelfish-web /usr/local/bin/babelfish-web
 COPY tools/backup.py /usr/local/bin/babelfish-backup
 RUN chmod 755 /usr/local/bin/babelfish-backup
+COPY tools/zhuyin.py tools/kana.py /tmp/
+RUN python3 -c 'import json,subprocess; z=json.loads(subprocess.check_output(["python3","-c",open("/tmp/zhuyin.py").read()])); assert "水" in z["ㄕㄨㄟˇ"]; j=json.loads(subprocess.check_output(["python3","-c",open("/tmp/kana.py").read()])); assert "水" in j["みず"]' && rm /tmp/zhuyin.py /tmp/kana.py
 EXPOSE 8080
 VOLUME ["/data"]
 ENTRYPOINT ["babelfish-web"]

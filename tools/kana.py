@@ -5,8 +5,8 @@ from pathlib import Path
 
 def build():
     index = {}
-    paths = sorted(Path("/usr/share/skk").glob("SKK-JISYO*"))
-    paths = [p for p in paths if p.is_file() and (p.name.endswith(".L") or p.name.endswith(".L.gz"))]
+    paths = sorted(Path("/usr/share/skk").rglob("SKK-JISYO*"))
+    paths = [p for p in paths if p.is_file() and (p.name.endswith(".L") or p.name.endswith(".L.gz") or p.name.endswith(".L.utf8"))]
     if not paths:
         raise RuntimeError("SKK-JISYO.L not installed")
     p = paths[0]
@@ -14,7 +14,7 @@ def build():
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        text = raw.decode("euc_jp")
+        text = raw.decode("euc_jp", errors="replace")
     for line in text.splitlines():
         if line.startswith(";") or " /" not in line:
             continue
