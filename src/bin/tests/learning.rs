@@ -162,3 +162,17 @@ fn recent_activity_is_filtered_by_language_and_time(){
  }
  let rows=activity_history(&db,"ko",t).unwrap();assert_eq!(rows.len(),2);assert_eq!(rows[0]["xp"],7);assert_eq!(rows[1]["xp"],0);
 }
+
+#[test]
+fn offline_sync_validates_and_deduplicates(){
+ let(a,_)=fixture();let packs=a.packs.lock().unwrap();let mut db=a.db.lock().unwrap();
+ let c=&packs[0].cards[1];
+ let mut e=OfflineAttempt{id:"12345678-1234-1234-1234-123456789abc".into(),pack:"regression".into(),card:c.id.clone(),lang:"ko".into(),revision:offline_revision(c,"ko"),answer:"물".into(),skip:false,mistakes:0,ts:1000};
+ assert_eq!(sync_attempt(&mut db,&packs,&e,1000).unwrap()["status"],"accepted");
+ assert_eq!(sync_attempt(&mut db,&packs,&e,1000).unwrap()["status"],"duplicate");
+ e.answer="차".into();assert_eq!(sync_attempt(&mut db,&packs,&e,1000).unwrap()["reason"],"id_conflict");
+ e.id="22345678-1234-1234-1234-123456789abc".into();assert_eq!(sync_attempt(&mut db,&packs,&e,1000).unwrap()["reason"],"wrong_answer");
+ e.answer="물".into();e.ts=999;e.mistakes=2;assert_eq!(sync_attempt(&mut db,&packs,&e,1000).unwrap()["status"],"accepted");
+ assert_eq!(mastery(&db,"regression",&c.id,"ko").unwrap().0,1);
+ let count:i64=db.query_row("SELECT COUNT(*) FROM attempts",[],|r|r.get(0)).unwrap();assert_eq!(count,2);
+}
