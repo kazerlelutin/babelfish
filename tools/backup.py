@@ -17,6 +17,7 @@ TABLES = {
     "media_metadata": "path TEXT PRIMARY KEY,description TEXT NOT NULL,concept TEXT NOT NULL,tags TEXT NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,license TEXT NOT NULL",
     "completed_days": "ts INTEGER NOT NULL",
     "learning_sessions": "pack TEXT,lang TEXT,queue TEXT NOT NULL,cursor INTEGER NOT NULL,PRIMARY KEY(pack,lang)",
+    "offline_receipts": "id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, points INTEGER NOT NULL",
     "daily_goals": "lang TEXT PRIMARY KEY,target INTEGER NOT NULL CHECK(target BETWEEN 1 AND 100)",
 }
 LIMIT = 2 * 1024**3
