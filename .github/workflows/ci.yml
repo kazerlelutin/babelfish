@@ -9,10 +9,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config opencc
       - run: cargo test
       - run: cargo check --features desktop --all-targets
-      - run: cargo run -- validate packs/starter.babel
-      - run: cargo run -- validate packs/writing.babel
-      - run: cargo run -- validate packs/glyphs.babel
+      - run: for pack in packs/*.babel; do cargo run -- validate "$pack" || exit 1; done
 
       - run: cargo test --features web --bin babelfish-web
       - run: python3 -m unittest discover -s tools -p 'test_backup.py'
+      - run: node --check web/sw.js
+      - run: node -e 'const fs=require("fs"); for (const p of ["web/index.html","web/studio.html","web/offline.html"]) for (const m of fs.readFileSync(p,"utf8").matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1])'
       - run: docker build -t babelfish-ci .
